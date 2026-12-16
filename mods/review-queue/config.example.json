@@ -1,0 +1,8 @@
+{
+  "slackChannels": ["your-review-channel"],
+  "githubRepos": ["owner/repo"],
+  "scanIntervalSeconds": 300,
+  "mergedWithinDays": 7,
+  "approveEmoji": "github-approve",
+  "model": "claude-haiku-5-5"
+}

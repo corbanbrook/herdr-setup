@@ -1,0 +1,85 @@
+import { execFile } from 'node:child_process'
+import { tmpdir } from 'node:os'
+import { promisify } from 'node:util'
+import { config } from './config.ts'
+
+const run = promisify(execFile)
+
+const DRY = process.env.REVIEW_QUEUE_DRY_RUN === '1'
+const EMOJI = config.approveEmoji
+const MODEL = config.model
+const pause = (ms: number) => new Promise((r) => setTimeout(r, ms))
+
+export async function approvePr(owner: string, repo: string, number: number): Promise<void> {
+  if (!/^[\w.-]+$/.test(owner) || !/^[\w.-]+$/.test(repo) || !Number.isInteger(number)) throw new Error('bad PR reference')
+  if (DRY) {
+    await pause(800)
+    return
+  }
+  try {
+    await run('gh', ['pr', 'review', String(number), '--repo', `${owner}/${repo}`, '--approve'], { timeout: 60_000 })
+  } catch (e) {
+    const err = e as { stderr?: string; message?: string }
+    throw new Error((err.stderr || err.message || 'gh failed').trim().split('\n')[0])
+  }
+}
+
+export async function reactOnSlack(channel: string, slackTs: string): Promise<void> {
+  if (!/^\d+\.\d+$/.test(slackTs)) throw new Error('no Slack message timestamp')
+  if (!/^[\w.-]+$/.test(channel)) throw new Error('bad Slack channel')
+  if (DRY) {
+    await pause(800)
+    return
+  }
+  const prompt = `Do exactly one thing. Find the Slack channel named #${channel} with slack_search_channels, then add the reaction :${EMOJI}: to the message with ts ${slackTs} in that channel with slack_add_reaction. Do nothing else: never post, edit or read other messages. Reply with only "OK" if the reaction was added, or "ERROR: <reason>" otherwise.`
+  const { stdout } = await run(
+    'claude',
+    [
+      '-p',
+      prompt,
+      '--model',
+      MODEL,
+      '--output-format',
+      'json',
+      '--allowedTools',
+      'mcp__claude_ai_Slack__slack_search_channels',
+      'mcp__claude_ai_Slack__slack_add_reaction',
+      '--disable-slash-commands',
+      '--no-session-persistence',
+    ],
+    { cwd: tmpdir(), timeout: 3 * 60_000, maxBuffer: 8 * 1024 * 1024 },
+  )
+  const out = JSON.parse(stdout) as { is_error?: boolean; result?: string }
+  const text = (out.result ?? '').trim()
+  if (out.is_error || !text.startsWith('OK')) throw new Error(text.replace(/^ERROR:\s*/, '').slice(0, 120) || 'no reply')
+}
+
+export async function replyOnSlack(channel: string, slackTs: string, text: string): Promise<void> {
+  if (!/^\d+\.\d+$/.test(slackTs)) throw new Error('no Slack message timestamp')
+  if (!/^[\w.-]+$/.test(channel)) throw new Error('bad Slack channel')
+  if (DRY) {
+    await pause(800)
+    return
+  }
+  const prompt = `Do exactly one thing. Find the Slack channel named #${channel} with slack_search_channels, then post one reply in the thread of the message with ts ${slackTs} in that channel with slack_send_message (set thread_ts to ${slackTs}, do not broadcast it to the channel). The reply text must be exactly:\n${text}\nDo nothing else: never react, edit or read other messages. Reply with only "OK" if the reply was posted, or "ERROR: <reason>" otherwise.`
+  const { stdout } = await run(
+    'claude',
+    [
+      '-p',
+      prompt,
+      '--model',
+      MODEL,
+      '--output-format',
+      'json',
+      '--allowedTools',
+      'mcp__claude_ai_Slack__slack_search_channels',
+      'mcp__claude_ai_Slack__slack_send_message',
+      '--disable-slash-commands',
+      '--no-session-persistence',
+    ],
+    { cwd: tmpdir(), timeout: 3 * 60_000, maxBuffer: 8 * 1024 * 1024 },
+  )
+  const out = JSON.parse(stdout) as { is_error?: boolean; result?: string }
+  const reply = (out.result ?? '').trim()
+  if (out.is_error || !reply.startsWith('OK')) throw new Error(reply.replace(/^ERROR:\s*/, '').slice(0, 120) || 'no reply')
+}

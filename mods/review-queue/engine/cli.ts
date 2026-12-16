@@ -1,0 +1,64 @@
+import { renameSync, writeFileSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { join } from 'node:path'
+import { approveRow, loadMe, refreshMine, refreshStatuses, scan, scanIsStale, snapshot, state, store } from './engine.ts'
+import { replyOnSlack } from './actions.ts'
+import { keyOf } from './types.ts'
+
+const [cmd, arg, ...flags] = process.argv.slice(2)
+
+async function refresh(forceSlack: boolean, noScan: boolean): Promise<void> {
+  await loadMe()
+  let scanned = false
+  if (!noScan && (forceSlack || scanIsStale())) {
+    await scan()
+    scanned = true
+  }
+  const tasks = [refreshMine()]
+  if (!scanned || store.error) tasks.push(refreshStatuses())
+  const results = await Promise.allSettled(tasks)
+  const failed = results.find((r): r is PromiseRejectedResult => r.status === 'rejected')
+  if (failed && !store.error) store.error = failed.reason instanceof Error ? failed.reason.message.split('\n')[0] : String(failed.reason)
+  const out = `${JSON.stringify(snapshot())}\n`
+  try {
+    const file = join(process.env.REVIEW_QUEUE_DATA ?? join(homedir(), '.config', 'herdr-app', 'data', 'review-queue'), 'snapshot.json')
+    writeFileSync(`${file}.tmp`, out)
+    renameSync(`${file}.tmp`, file)
+  } catch {}
+  process.stdout.write(out)
+}
+
+async function approve(key: string): Promise<void> {
+  const req = Object.values(state.requests).find((r) => keyOf(r) === key)
+  if (!req) {
+    process.stdout.write(`${JSON.stringify({ github: false, slack: false, error: `${key} is not a tracked review request` })}\n`)
+    process.exit(1)
+  }
+  const result = await approveRow({ req })
+  process.stdout.write(`${JSON.stringify(result)}\n`)
+  process.exit(result.github ? 0 : 1)
+}
+
+async function reply(key: string, url: string): Promise<void> {
+  const req = Object.values(state.requests).find((r) => keyOf(r) === key)
+  const fail = (error: string): never => {
+    process.stdout.write(`${JSON.stringify({ slack: false, error })}\n`)
+    process.exit(1)
+  }
+  if (!req || !req.channel || !req.slackTs) return fail(`${key} has no tracked Slack request`)
+  if (!url.startsWith(`https://github.com/${req.owner}/${req.repo}/pull/${req.number}#pullrequestreview-`) || /\s/.test(url)) return fail('not a review link for this PR')
+  try {
+    await replyOnSlack(req.channel, req.slackTs, `Added review comments: ${url}`)
+  } catch (e) {
+    return fail(e instanceof Error ? e.message.split('\n')[0] : String(e))
+  }
+  process.stdout.write(`${JSON.stringify({ slack: true })}\n`)
+}
+
+if (cmd === 'refresh') await refresh(arg === '--slack' || flags.includes('--slack'), arg === '--no-scan' || flags.includes('--no-scan'))
+else if (cmd === 'approve' && arg) await approve(arg)
+else if (cmd === 'reply' && arg && flags[0]) await reply(arg, flags[0])
+else {
+  console.error('usage: cli.ts refresh [--slack] | approve <owner/repo#number> | reply <owner/repo#number> <review-url>')
+  process.exit(2)
+}

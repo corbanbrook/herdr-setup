@@ -1,0 +1,127 @@
+# herdr setup
+
+My custom [herdr](https://herdr.dev) mods. Each mod folder is self-contained, so you can take one without the other.
+
+| Mod | What it is |
+|---|---|
+| [`review-queue`](#review-queue) | A sidebar that tracks pull requests waiting for your review, with one-click AI reviews and AI fixes for review comments |
+| [`daily-spend`](#daily-spend) | A header chip showing today's AI spend, colored green to red, with a per-model breakdown |
+
+## Installing a mod
+
+Clone this repo, then ask your herdr agent to add the mod from the clone, for example:
+
+> Add the review-queue mod from ~/code/herdr-setup/mods/review-queue
+
+It copies the folder into `~/.config/herdr-app/mods/` and runs `herdr-app check`. Both mods are block mods, so each needs a block in your layout (snippets below).
+
+---
+
+## review-queue
+
+A sidebar list of the pull requests people have asked you to review, plus your own open PRs. It pulls review requests from Slack, reads PR status from GitHub, and lets you start an AI reviewer or an AI fixer on any PR in its own git worktree.
+
+![PR details](docs/screenshots/review-queue-details.png)
+
+### What it does
+
+- **Team tab:** PRs people asked you to review in your Slack channels, with author, age, check status and how many review threads are resolved.
+- **Me tab:** your own open and recently merged PRs.
+- **Details dialog:** click any PR for its facts, a link to GitHub, and a **Jobs** history of every AI review or fix you've run on it.
+- **Review:** starts an AI reviewer on the PR. It reviews the code, then posts one GitHub review with inline, resolvable comments (no nitpicks). When that review appears, the mod replies in the Slack thread of the original request with "Added review comments: <link>".
+- **Fix** (your own PRs with unresolved threads): starts an agent that works through each unresolved review thread. It first decides whether the comment is valid, since it may be a nitpick, out of scope, or already discussed. If valid it fixes it, commits, and pushes to the PR branch. It then replies on the thread with the commit and a short description, or with the reason it didn't fix it, and resolves the thread.
+- **Approve:** approves the PR on GitHub and adds a reaction to the Slack request.
+- **Expand:** opens the full list in its own window.
+
+![Start review dialog](docs/screenshots/review-queue-start-review.png)
+
+You choose the model and effort for each job. Claude models run in Claude Code and the GPT models run in Codex. Review and Fix keep separate model and effort selections.
+
+![Start fix dialog](docs/screenshots/review-queue-start-fix.png)
+
+Clicking **Start review** or **Start fix** closes the dialog at once. A job row appears in the PR's details dialog with "Setting up worktree…", then becomes a normal job with an **Agent** button that jumps to the agent's tab. If setup fails, the row turns red with the reason and a **Dismiss** button.
+
+### Requirements
+
+- `gh` signed in (GitHub CLI)
+- `claude` (Claude Code) signed in, with the Slack connector enabled; it is used to read and post in Slack
+- `codex` only if you want Codex reviewers
+- `node` (a version that runs `.ts` files directly) and `git`
+- A clone of each repo you review in `~/Projects/<repo>`. Review and Fix run in worktrees created under `~/.herdr/worktrees/<repo>/`, and a worktree is removed when its job's tab closes.
+
+### Config
+
+Config lives outside the mod, in `~/.config/herdr-app/data/review-queue/config.json`. Copy [`mods/review-queue/config.example.json`](mods/review-queue/config.example.json) there and edit it. The mod won't start without `slackChannels` and `githubRepos`.
+
+| Key | Default | What it does |
+|---|---|---|
+| `slackChannels` | none, required | Channel names (without `#`) to scan for review requests |
+| `githubRepos` | none, required | Repos (`owner/repo`) your own PRs are listed from; the first one is also used for bare `#123` mentions in Slack |
+| `scanIntervalSeconds` | `300` | How often Slack is scanned (minimum 60) |
+| `mergedWithinDays` | `7` | How long merged PRs stay listed (minimum 1) |
+| `approveEmoji` | `github-approve` | Slack reaction added when you approve |
+| `model` | `claude-haiku-5-5` | Claude model used for the Slack scan and for posting to Slack |
+
+Each key can also be set with an environment variable: `REVIEW_QUEUE_CHANNELS` and `REVIEW_QUEUE_REPOS` (comma separated), `REVIEW_QUEUE_INTERVAL`, `REVIEW_QUEUE_MERGED_DAYS`, `REVIEW_QUEUE_APPROVE_EMOJI`, `REVIEW_QUEUE_MODEL`. Set `REVIEW_QUEUE_DATA` to move the data directory; `config.json`, `state.json` and `snapshot.json` all live there.
+
+### Layout block
+
+Add it as a block in your layout, for example in the sidebar:
+
+```json
+{ "id": "reviews", "type": "block", "size": { "weight": 1 }, "min": 90,
+  "content": { "mod": "review-queue", "props": { "compact": true } } }
+```
+
+### What it does on your behalf
+
+Know these before you click:
+
+- **Approve** approves the PR on GitHub and reacts in Slack.
+- **Review** runs a Claude or Codex agent that posts a review on the PR as you, then replies in the Slack thread.
+- **Fix** runs an agent that pushes commits to the PR branch (never force-pushes), replies on each thread and resolves it. The agent's `git`, `gh`, `make` and `pnpm` access is broad, and the no-force-push and no-merge rules are instructions in its prompt, not permission limits.
+- Fix only works on open PRs whose branch is in the same repo (not a fork), and needs a local clone.
+- Fix works through a temporary local branch (`herdr-fix-<number>-<id>`) in its worktree. If it leaves uncommitted or unpushed changes, the worktree is kept and you get a notification.
+- Committing from a Codex fix agent in a linked worktree under Codex's sandbox hasn't been tested.
+
+The mod runs `git`, `gh`, `node`, `claude` and `codex`, reaches GitHub and Slack, and reads and writes files in `~/.herdr/worktrees` and its data directory.
+
+The engine is plain TypeScript in [`mods/review-queue/engine/`](mods/review-queue/engine), run by `node` with no install step.
+
+---
+
+## daily-spend
+
+A chip in the header showing what you've spent on AI today. It's colored from green to red as the day's spend approaches your budget, and clicking it shows the breakdown by model.
+
+![Daily spend chip](docs/screenshots/daily-spend-chip.png)
+
+![Daily spend breakdown](docs/screenshots/daily-spend-popup.png)
+
+### Requirements
+
+`pnpm` and network access. It runs `pnpm dlx codeburn today --format json` through your login shell once a minute (and once when it starts), so the first run downloads [codeburn](https://www.npmjs.com/package/codeburn). Until the first result arrives the chip shows `$–`.
+
+### Config
+
+There's no config file. Change these in [`mods/daily-spend/`](mods/daily-spend):
+
+| Setting | Default | Where |
+|---|---|---|
+| `DAILY_BUDGET` | `100` | `spend.js`: the daily spend, in dollars, at which the chip is fully red |
+| refresh interval | 60 seconds | `main.js`: the `cx.timer.every(60_000, …)` call |
+
+The color moves from green at $0 to red at `DAILY_BUDGET`.
+
+### Layout block
+
+It's a block mod, so it needs its own block next to your tab bar. For example, turn the tab bar's block into a row:
+
+```json
+{ "id": "header", "type": "row", "size": { "px": 46 }, "children": [
+  { "id": "tabs", "type": "block", "content": { "mod": "tabs" }, "size": { "weight": 1 }, "window_drag": true },
+  { "id": "daily-spend", "type": "block", "content": { "mod": "daily-spend" }, "size": { "px": 88 } }
+] }
+```
+
+Make the `daily-spend` block wider if your amounts run long.
