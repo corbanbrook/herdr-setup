@@ -225,6 +225,8 @@ export function snapshot(): Snapshot {
       extraFixInstructions: config.extraFixInstructions,
       models: config.models,
       slackReplyOnReview: config.slackReplyOnReview,
+      requestChannel: config.requestChannel,
+      requestMessage: config.requestMessage,
       scanIntervalSeconds: config.scanIntervalSeconds,
       refreshIntervalSeconds: config.refreshIntervalSeconds,
     },

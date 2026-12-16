@@ -30,6 +30,7 @@ A sidebar list of the pull requests people have asked you to review, plus your o
 - **Details dialog:** click any PR for its facts, a link to GitHub, and a **Jobs** history of every AI review or fix you've run on it.
 - **Review:** starts an AI reviewer on the PR. It reviews the code, then posts one GitHub review with inline, resolvable comments (no nitpicks). When that review appears, the mod replies in the Slack thread of the original request with "Added review comments: <link>".
 - **Fix** (your own PRs with unresolved threads): starts an agent that works through each unresolved review thread. It first decides whether the comment is valid, since it may be a nitpick, out of scope, or already discussed. If valid it fixes it, commits, and pushes to the PR branch. It then replies on the thread with the commit and a short description, or with the reason it didn't fix it, and resolves the thread.
+- **Request review** (your own PRs): posts a message in your Slack channel asking for a review, like ``Please review: `<pr title>` <pr link>``. A confirm dialog shows the exact message first, and the post runs in the background.
 - **Approve:** approves the PR on GitHub and adds a reaction to the Slack request.
 - **Expand:** opens the full list in its own window.
 
@@ -74,10 +75,12 @@ Only `slackChannels` and `githubRepos` are required. Everything else has a defau
 | `fixTools` | read, edit and write tools plus `git`, `gh`, `make` and `pnpm` | The tools the Claude Fix agent may use, as Claude Code `--allowedTools` entries such as `"Bash(git:*)"`. Narrow or extend this to fit your repos |
 | `extraReviewInstructions` | empty | Text added to every review prompt, for example your team's review standards |
 | `extraFixInstructions` | empty | Text added to every fix prompt, for example how to run your checks |
+| `requestChannel` | first of `slackChannels` | Channel the Request review button posts to |
+| `requestMessage` | ``Please review: `{title}` {url}`` | Template for that message, one line; `{url}` is required, `{title}` is optional |
 | `slackReplyOnReview` | `true` | Reply in the Slack thread with a link when a review is posted |
 | `reviewReplyText` | `Added review comments:` | The text before the link in that reply (one line) |
 
-Each key can also be set with an environment variable: `REVIEW_QUEUE_CHANNELS` and `REVIEW_QUEUE_REPOS` (comma separated), `REVIEW_QUEUE_INTERVAL`, `REVIEW_QUEUE_REFRESH`, `REVIEW_QUEUE_MERGED_DAYS`, `REVIEW_QUEUE_APPROVE_EMOJI`, `REVIEW_QUEUE_MODEL`, `REVIEW_QUEUE_REPLY_TEXT`. Set `REVIEW_QUEUE_DATA` to move the data directory; `config.json`, `state.json` and `snapshot.json` all live there.
+Each key can also be set with an environment variable: `REVIEW_QUEUE_CHANNELS` and `REVIEW_QUEUE_REPOS` (comma separated), `REVIEW_QUEUE_INTERVAL`, `REVIEW_QUEUE_REFRESH`, `REVIEW_QUEUE_MERGED_DAYS`, `REVIEW_QUEUE_APPROVE_EMOJI`, `REVIEW_QUEUE_MODEL`, `REVIEW_QUEUE_REPLY_TEXT`, `REVIEW_QUEUE_REQUEST_MESSAGE`. Set `REVIEW_QUEUE_DATA` to move the data directory; `config.json`, `state.json` and `snapshot.json` all live there.
 
 ### Layout block
 
@@ -93,6 +96,7 @@ Add it as a block in your layout, for example in the sidebar:
 Know these before you click:
 
 - **Approve** approves the PR on GitHub and reacts in Slack.
+- **Request review** posts a new message in your Slack channel as you. The PR title is part of the message, so a title containing odd text is posted as written.
 - **Review** runs a Claude or Codex agent that posts a review on the PR as you, then replies in the Slack thread.
 - **Fix** runs an agent that pushes commits to the PR branch (never force-pushes), replies on each thread and resolves it. The agent's `git`, `gh`, `make` and `pnpm` access is broad, and the no-force-push and no-merge rules are instructions in its prompt, not permission limits.
 - Fix only works on open PRs whose branch is in the same repo (not a fork), and needs a local clone.

@@ -2,7 +2,7 @@ import { renameSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { approveRow, loadMe, refreshMine, refreshStatuses, scan, scanIsStale, snapshot, state, store } from './engine.ts'
-import { replyOnSlack } from './actions.ts'
+import { postOnSlack, replyOnSlack } from './actions.ts'
 import { config } from './config.ts'
 import { keyOf } from './types.ts'
 
@@ -56,9 +56,29 @@ async function reply(key: string, url: string): Promise<void> {
   process.stdout.write(`${JSON.stringify({ slack: true })}\n`)
 }
 
+async function request(key: string, title: string, url: string): Promise<void> {
+  const fail = (error: string): never => {
+    process.stdout.write(`${JSON.stringify({ slack: false, error })}\n`)
+    process.exit(1)
+  }
+  const m = /^([\w.-]+)\/([\w.-]+)#(\d+)$/.exec(key)
+  if (!m) return fail('bad PR reference')
+  if (url !== `https://github.com/${m[1]}/${m[2]}/pull/${m[3]}`) return fail('not the link for this PR')
+  if (!config.requestChannel) return fail('no Slack channel configured')
+  const clean = title.replace(/[\r\n]+/g, ' ').replace(/`/g, "'").trim().slice(0, 300)
+  if (!clean) return fail('the PR has no title')
+  try {
+    await postOnSlack(config.requestChannel, config.requestMessage.replaceAll('{title}', clean).replaceAll('{url}', url))
+  } catch (e) {
+    return fail(e instanceof Error ? e.message.split('\n')[0] : String(e))
+  }
+  process.stdout.write(`${JSON.stringify({ slack: true, channel: config.requestChannel })}\n`)
+}
+
 if (cmd === 'refresh') await refresh(arg === '--slack' || flags.includes('--slack'), arg === '--no-scan' || flags.includes('--no-scan'))
 else if (cmd === 'approve' && arg) await approve(arg)
 else if (cmd === 'reply' && arg && flags[0]) await reply(arg, flags[0])
+else if (cmd === 'request' && arg && flags[0] && flags[1]) await request(arg, flags[0], flags[1])
 else {
   console.error('usage: cli.ts refresh [--slack] | approve <owner/repo#number> | reply <owner/repo#number> <review-url>')
   process.exit(2)

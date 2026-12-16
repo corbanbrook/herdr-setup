@@ -30,6 +30,8 @@ export interface Config {
   models: ModelOption[] | null
   slackReplyOnReview: boolean
   reviewReplyText: string
+  requestChannel: string
+  requestMessage: string
 }
 
 const DEFAULTS: Config = {
@@ -52,6 +54,8 @@ const DEFAULTS: Config = {
   models: null,
   slackReplyOnReview: true,
   reviewReplyText: 'Added review comments:',
+  requestChannel: '',
+  requestMessage: 'Please review: `{title}` {url}',
 }
 
 const FILE = join(process.env.REVIEW_QUEUE_DATA ?? join(homedir(), '.config', 'herdr-app', 'data', 'review-queue'), 'config.json')
@@ -128,6 +132,10 @@ function load(): Config {
     if (typeof v !== 'boolean') fail(`"${key}" must be true or false`)
     return v
   }
+  const requestMessage = str('requestMessage', 'REVIEW_QUEUE_REQUEST_MESSAGE')
+  if (/[\r\n]/.test(requestMessage) || !requestMessage.includes('{url}')) fail('"requestMessage" must be a single line that contains {url}, and may contain {title}')
+  const requestChannel = (typeof raw.requestChannel === 'string' ? raw.requestChannel : '').trim().replace(/^#/, '')
+  if (requestChannel !== '' && !/^[\w.-]+$/.test(requestChannel)) fail('"requestChannel" must be a channel name such as team-reviews')
   const replyText = str('reviewReplyText', 'REVIEW_QUEUE_REPLY_TEXT')
   if (/[\r\n]/.test(replyText)) fail('"reviewReplyText" must be a single line')
 
@@ -151,6 +159,8 @@ function load(): Config {
     models: modelsRaw as ModelOption[] | null,
     slackReplyOnReview: bool('slackReplyOnReview'),
     reviewReplyText: replyText,
+    requestChannel: requestChannel || slackChannels[0] || '',
+    requestMessage,
   }
 }
 

@@ -120,6 +120,33 @@ async function sweepOne(key, e) {
   }
 }
 
+const requestText = (title, url) =>
+  String(cfg().requestMessage ?? "Please review: `{title}` {url}")
+    .replaceAll("{title}", String(title).replace(/[\r\n]+/g, " ").replace(/`/g, "'").trim())
+    .replaceAll("{url}", url);
+
+function runOutbox() {
+  for (const j of shared("rq.outbox") ?? []) {
+    if (j.claimed) continue;
+    const mark = (patch) => setShared("rq.outbox", (shared("rq.outbox") ?? []).map((x) => (x.id === j.id ? { ...x, ...patch } : x)));
+    const drop = () => setShared("rq.outbox", (shared("rq.outbox") ?? []).filter((x) => x.id !== j.id));
+    mark({ claimed: true });
+    exec("node", ["--no-warnings", CLI, "request", j.key, j.title, j.url], { cwd: PROJECT, timeout: 240_000 })
+      .then((r) => {
+        let out = {};
+        try { out = JSON.parse(r.stdout || "{}"); } catch {}
+        if (out.slack) {
+          setShared("rq.requested", { ...(shared("rq.requested") ?? {}), [j.key]: Date.now() });
+          notify({ title: `Review requested: ${j.label}`, body: `Posted to #${out.channel}`, level: "success", timeout: 6000 });
+        } else {
+          notify({ title: `Couldn't request review: ${j.label}`, body: out.error ?? firstLine(r.stderr), level: "error", timeout: 12000 });
+        }
+      })
+      .catch((e) => notify({ title: `Couldn't request review: ${j.label}`, body: firstLine(e?.message ?? e), level: "error", timeout: 12000 }))
+      .finally(drop);
+  }
+}
+
 function runPendingJobs() {
   for (const [key, v] of Object.entries(reviewsMap())) {
     for (const e of Array.isArray(v) ? v : [v]) {
@@ -440,7 +467,7 @@ export default class ReviewQueue extends View {
       cx.timer.every(5000, () => findPostedReview(props().detail));
       findPostedReview(props().detail);
     }
-    if (props()?.dialog || props()?.detail || props()?.filterMenu) {
+    if (props()?.dialog || props()?.requestDialog || props()?.detail || props()?.filterMenu) {
       this.handle.focus();
       return;
     }
@@ -452,7 +479,7 @@ export default class ReviewQueue extends View {
       }).catch(() => null);
     }
     cx.timer.every(3000, (cx) => { if (Object.keys(reviewsMap()).length > 0) { sweepWorktrees(); cx.notify(); } });
-    cx.timer.every(500, () => runPendingJobs());
+    cx.timer.every(500, () => { runPendingJobs(); runOutbox(); });
     cx.timer.every(5000, () => pollReviewLinks());
     this.refresh(cx);
     cx.timer.every(refreshMs(), (cx) => this.refresh(cx));
@@ -527,6 +554,7 @@ export default class ReviewQueue extends View {
     if (p.filterMenu) return this.renderFilterMenu();
     if (p.detail) return this.renderDetail(cx, p.detail);
     if (p.dialog) return this.renderDialog(cx, p);
+    if (p.requestDialog) return this.renderRequestDialog(cx, p);
     if (p.compact) return this.renderCompact(cx);
     return this.renderFull(cx);
   }
@@ -672,6 +700,46 @@ export default class ReviewQueue extends View {
 
   openDetail(row, mine = false) {
     openOverlay({ mod: "review-queue", kind: "dialog", width: 600, height: 580, props: { detail: { ...row, approvable: !mine && !row.done && row.resolved && row.status !== "approved", reviewable: !row.done && row.resolved, mine } } });
+  }
+
+  openRequest(row) {
+    openOverlay({
+      mod: "review-queue",
+      kind: "dialog",
+      width: 480,
+      height: 300,
+      props: { requestDialog: { key: row.key, label: row.label, title: row.title, url: row.url, channel: cfg().requestChannel ?? "", text: requestText(row.title, row.url) } },
+    });
+  }
+
+  renderRequestDialog(cx, p) {
+    const t = theme();
+    const d = p.requestDialog;
+    const button = (id, label, bg, fg, onClick) =>
+      h_flex().id(id).h(32).px(14).items_center().rounded(8).border_1().border_color(id === "rq-no" ? t.input : bg).bg(bg)
+        .text_color(fg).cursor_pointer().hover((s) => s.opacity(0.88)).on_click(onClick).child(label);
+    const go = () => {
+      if (!d.channel) return;
+      setShared("rq.outbox", [...(shared("rq.outbox") ?? []), { id: `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`, key: d.key, label: d.label, title: d.title, url: d.url }]);
+      closeOverlay(p.overlay);
+    };
+    return v_flex().id("rq-request").track_focus(this.handle)
+      .on_key_down((e, cx) => {
+        if (e.key === "enter") go();
+        else if (e.key === "escape") closeOverlay(p.overlay);
+        else return;
+        cx.stop_propagation();
+      })
+      .size_full().min_h(0).p(18).gap(10).rounded(8).bg(t.popover).text_size(13)
+      .child(h_flex().items_center().child(div().flex_1().text_size(15).font_semibold().text_color(t.foreground).child("Request a review?")).child(div().text_size(11).text_color(t.dim).child("Esc")))
+      .child(div().text_color(t.muted).text_size(12).child(d.channel ? `This posts a new message in #${d.channel}:` : "Set slackChannels (or requestChannel) in the review-queue config first."))
+      .child(div().rounded(8).border_1().border_color(t.input).bg(t.surface).p(10).text_color(t.foreground).child(d.text))
+      .child(div().flex_1().min_h(0))
+      .child(
+        h_flex().justify_end().gap(8).text_size(12).flex_none()
+          .child(button("rq-no", "Cancel", t.raised, t.foreground, () => closeOverlay(p.overlay)))
+          .child(button("rq-post", "Post", t.solid, t.solid_foreground, go)),
+      );
   }
 
   openReviewForm(row, mode = "review") {
@@ -999,6 +1067,11 @@ export default class ReviewQueue extends View {
       .child(div().flex_1().min_h(0))
       .child(
         h_flex().justify_end().gap(8).text_size(12).flex_none()
+          .when(r.mine === true && !r.done && r.resolved && r.status !== "merged" && Boolean(cfg().requestChannel), (el) => {
+            const pending = (shared("rq.outbox") ?? []).some((x) => x.key === r.key);
+            const again = Boolean((shared("rq.requested") ?? {})[r.key]);
+            return el.child(button("rq-request", pending ? "Requesting…" : again ? "Request again" : "Request review", t.raised, t.foreground, () => { if (!pending) this.openRequest(r); }, t.input));
+          })
           .when(r.mine === true && !r.done && r.resolved && r.unresolved > 0, (el) => el.child(button("rq-fix", "Fix", t.raised, t.foreground, () => this.openReviewForm(r, "fix"), t.input)))
           .when(r.reviewable === true, (el) => el.child(button("rq-start", "Review", t.raised, t.foreground, () => this.openReviewForm(r), t.input)))
           .when(canApprove, (el) => el.child(button("rq-approve", "Approve", t.solid, t.solid_foreground, () => this.askApprove(r)))),
