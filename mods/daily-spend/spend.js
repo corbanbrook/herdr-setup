@@ -19,7 +19,10 @@ export const refreshMs = () => settings.refreshSeconds * 1000;
 export async function loadSettings() {
   try {
     const r = await exec("cat", [CONFIG_FILE()], { timeout: 5_000 });
-    if (r.code !== 0) return;
+    if (r.code !== 0) {
+      await exec("/bin/sh", ["-c", 'mkdir -p "$(dirname "$1")" && printf %s "$2" > "$1"', "sh", CONFIG_FILE(), `${JSON.stringify(DEFAULTS, null, 2)}\n`], { timeout: 5_000 });
+      return;
+    }
     const c = JSON.parse(r.stdout || "{}");
     const next = { ...DEFAULTS };
     if (typeof c.dailyBudget === "number" && c.dailyBudget > 0) next.dailyBudget = c.dailyBudget;

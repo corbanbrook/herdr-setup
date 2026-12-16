@@ -119,7 +119,7 @@ A chip in the header showing what you've spent on AI today. It's colored from gr
 
 ### Config
 
-Optional. Copy [`mods/daily-spend/config.example.json`](mods/daily-spend/config.example.json) to `~/.config/herdr-app/data/daily-spend/config.json` and edit it. It's read when herdr starts or the mod reloads.
+The mod creates `~/.config/herdr-app/data/daily-spend/config.json` with the defaults below the first time it runs, so you can find and edit it. Changes are read when herdr starts or the mod reloads.
 
 | Key | Default | What it does |
 |---|---|---|
