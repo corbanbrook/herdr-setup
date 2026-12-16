@@ -47,7 +47,7 @@ export async function scanSlack(sinceIso: string): Promise<ReviewRequest[]> {
     '--disable-slash-commands',
     '--no-session-persistence',
   ]
-  const { stdout } = await run('claude', args, { cwd: tmpdir(), timeout: 5 * 60_000, maxBuffer: 16 * 1024 * 1024 })
+  const { stdout } = await run(config.claudePath || 'claude', args, { cwd: tmpdir(), timeout: 5 * 60_000, maxBuffer: 16 * 1024 * 1024 })
   const out = JSON.parse(stdout) as ClaudeResult
   if (out.is_error || typeof out.result !== 'string') throw new Error(`claude failed: ${out.result ?? 'no result'}`)
   const start = out.result.indexOf('[')

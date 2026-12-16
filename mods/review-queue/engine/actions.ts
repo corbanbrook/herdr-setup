@@ -17,7 +17,7 @@ export async function approvePr(owner: string, repo: string, number: number): Pr
     return
   }
   try {
-    await run('gh', ['pr', 'review', String(number), '--repo', `${owner}/${repo}`, '--approve'], { timeout: 60_000 })
+    await run(config.ghPath || 'gh', ['pr', 'review', String(number), '--repo', `${owner}/${repo}`, '--approve'], { timeout: 60_000 })
   } catch (e) {
     const err = e as { stderr?: string; message?: string }
     throw new Error((err.stderr || err.message || 'gh failed').trim().split('\n')[0])
@@ -33,7 +33,7 @@ export async function reactOnSlack(channel: string, slackTs: string): Promise<vo
   }
   const prompt = `Do exactly one thing. Find the Slack channel named #${channel} with slack_search_channels, then add the reaction :${EMOJI}: to the message with ts ${slackTs} in that channel with slack_add_reaction. Do nothing else: never post, edit or read other messages. Reply with only "OK" if the reaction was added, or "ERROR: <reason>" otherwise.`
   const { stdout } = await run(
-    'claude',
+    config.claudePath || 'claude',
     [
       '-p',
       prompt,
@@ -63,7 +63,7 @@ export async function replyOnSlack(channel: string, slackTs: string, text: strin
   }
   const prompt = `Do exactly one thing. Find the Slack channel named #${channel} with slack_search_channels, then post one reply in the thread of the message with ts ${slackTs} in that channel with slack_send_message (set thread_ts to ${slackTs}, do not broadcast it to the channel). The reply text must be exactly:\n${text}\nDo nothing else: never react, edit or read other messages. Reply with only "OK" if the reply was posted, or "ERROR: <reason>" otherwise.`
   const { stdout } = await run(
-    'claude',
+    config.claudePath || 'claude',
     [
       '-p',
       prompt,

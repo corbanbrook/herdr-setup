@@ -1,16 +1,37 @@
 import { div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { exec, shared, setShared, props, closeOverlay } from "herdr";
+import { exec, shared, setShared, props, closeOverlay, home } from "herdr";
 
 const KEY = "spend.snap";
 let busy = false;
+let lastTry = 0;
+export const lastAttempt = () => Math.max(lastTry, shared(KEY)?.at ?? 0);
 
 export const spendNow = () => shared(KEY) ?? null;
 export const usd = (n) => `$${(Number(n) || 0).toFixed(2)}`;
 
-const DAILY_BUDGET = 100;
+const DEFAULTS = { dailyBudget: 100, refreshSeconds: 60, command: "pnpm dlx codeburn today --format json", shell: "/bin/zsh" };
+let settings = { ...DEFAULTS };
+const CONFIG_FILE = () => `${home()}/.config/herdr-app/data/daily-spend/config.json`;
+
+export const refreshMs = () => settings.refreshSeconds * 1000;
+
+export async function loadSettings() {
+  try {
+    const r = await exec("cat", [CONFIG_FILE()], { timeout: 5_000 });
+    if (r.code !== 0) return;
+    const c = JSON.parse(r.stdout || "{}");
+    const next = { ...DEFAULTS };
+    if (typeof c.dailyBudget === "number" && c.dailyBudget > 0) next.dailyBudget = c.dailyBudget;
+    if (typeof c.refreshSeconds === "number" && c.refreshSeconds >= 15) next.refreshSeconds = c.refreshSeconds;
+    if (typeof c.command === "string" && c.command.trim()) next.command = c.command.trim();
+    if (typeof c.shell === "string" && c.shell.trim()) next.shell = c.shell.trim();
+    settings = next;
+  } catch {}
+}
+
 export function spendColor(cost) {
-  const f = Math.min(1, Math.max(0, (Number(cost) || 0) / DAILY_BUDGET));
+  const f = Math.min(1, Math.max(0, (Number(cost) || 0) / settings.dailyBudget));
   const h = 135 * (1 - f);
   const s = 0.62;
   const l = 0.62;
@@ -23,8 +44,9 @@ export function spendColor(cost) {
 export async function refreshSpend() {
   if (busy) return;
   busy = true;
+  lastTry = Date.now();
   try {
-    const r = await exec("/bin/zsh", ["-lc", "pnpm dlx codeburn today --format json 2>/dev/null"], { timeout: 90_000 });
+    const r = await exec(settings.shell, ["-lc", `${settings.command} 2>/dev/null`], { timeout: 90_000 });
     const out = String(r.stdout ?? "");
     const d = JSON.parse(out.slice(out.indexOf("{")));
     setShared(KEY, {

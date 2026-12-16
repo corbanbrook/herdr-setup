@@ -3,6 +3,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { approveRow, loadMe, refreshMine, refreshStatuses, scan, scanIsStale, snapshot, state, store } from './engine.ts'
 import { replyOnSlack } from './actions.ts'
+import { config } from './config.ts'
 import { keyOf } from './types.ts'
 
 const [cmd, arg, ...flags] = process.argv.slice(2)
@@ -48,7 +49,7 @@ async function reply(key: string, url: string): Promise<void> {
   if (!req || !req.channel || !req.slackTs) return fail(`${key} has no tracked Slack request`)
   if (!url.startsWith(`https://github.com/${req.owner}/${req.repo}/pull/${req.number}#pullrequestreview-`) || /\s/.test(url)) return fail('not a review link for this PR')
   try {
-    await replyOnSlack(req.channel, req.slackTs, `Added review comments: ${url}`)
+    await replyOnSlack(req.channel, req.slackTs, `${config.reviewReplyText} ${url}`)
   } catch (e) {
     return fail(e instanceof Error ? e.message.split('\n')[0] : String(e))
   }

@@ -47,22 +47,37 @@ Clicking **Start review** or **Start fix** closes the dialog at once. A job row 
 - `claude` (Claude Code) signed in, with the Slack connector enabled; it is used to read and post in Slack
 - `codex` only if you want Codex reviewers
 - `node` (a version that runs `.ts` files directly) and `git`
-- A clone of each repo you review in `~/Projects/<repo>`. Review and Fix run in worktrees created under `~/.herdr/worktrees/<repo>/`, and a worktree is removed when its job's tab closes.
+- A local clone of each repo you review (by default in `~/Projects/<repo>`, see `reposDir` and `repoPaths`). Review and Fix run in worktrees created under `worktreesDir`, and a worktree is removed when its job's tab closes.
 
 ### Config
 
-Config lives outside the mod, in `~/.config/herdr-app/data/review-queue/config.json`. Copy [`mods/review-queue/config.example.json`](mods/review-queue/config.example.json) there and edit it. The mod won't start without `slackChannels` and `githubRepos`.
+Config lives outside the mod, in `~/.config/herdr-app/data/review-queue/config.json`. Copy [`mods/review-queue/config.example.json`](mods/review-queue/config.example.json) there and edit it. The mod won't load PRs until `slackChannels` and `githubRepos` are set.
+
+Only `slackChannels` and `githubRepos` are required. Everything else has a default.
 
 | Key | Default | What it does |
 |---|---|---|
 | `slackChannels` | none, required | Channel names (without `#`) to scan for review requests |
 | `githubRepos` | none, required | Repos (`owner/repo`) your own PRs are listed from; the first one is also used for bare `#123` mentions in Slack |
 | `scanIntervalSeconds` | `300` | How often Slack is scanned (minimum 60) |
+| `refreshIntervalSeconds` | `60` | How often GitHub status is refreshed (minimum 15); applies after a herdr restart |
 | `mergedWithinDays` | `7` | How long merged PRs stay listed (minimum 1) |
 | `approveEmoji` | `github-approve` | Slack reaction added when you approve |
 | `model` | `claude-haiku-5-5` | Claude model used for the Slack scan and for posting to Slack |
+| `reposDir` | `~/Projects` | Where your clones live: a PR in `owner/repo` is worked on in `<reposDir>/repo` |
+| `repoPaths` | `{}` | Per-repo clone locations that override `reposDir`, e.g. `{"owner/repo": "~/code/repo"}` |
+| `worktreesDir` | `~/.herdr/worktrees` | Where Review and Fix create their worktrees |
+| `ghPath` | auto-detected | Path to the `gh` CLI, if it isn't found on your `PATH` (also checks Homebrew locations) |
+| `claudePath` | `claude` on `PATH` | Path to the `claude` CLI |
+| `herdrPath` | auto-detected | Path to the `herdr-app` CLI |
+| `models` | built in | The models offered in the Start review and Start fix dialogs. A list of `{"harness": "claude" or "codex", "id", "name", "efforts": [...], "def": "<one of efforts>"}`. The built-in list is the Claude Fable, Opus, Sonnet and Haiku models and four Codex GPT models |
+| `fixTools` | read, edit and write tools plus `git`, `gh`, `make` and `pnpm` | The tools the Claude Fix agent may use, as Claude Code `--allowedTools` entries such as `"Bash(git:*)"`. Narrow or extend this to fit your repos |
+| `extraReviewInstructions` | empty | Text added to every review prompt, for example your team's review standards |
+| `extraFixInstructions` | empty | Text added to every fix prompt, for example how to run your checks |
+| `slackReplyOnReview` | `true` | Reply in the Slack thread with a link when a review is posted |
+| `reviewReplyText` | `Added review comments:` | The text before the link in that reply (one line) |
 
-Each key can also be set with an environment variable: `REVIEW_QUEUE_CHANNELS` and `REVIEW_QUEUE_REPOS` (comma separated), `REVIEW_QUEUE_INTERVAL`, `REVIEW_QUEUE_MERGED_DAYS`, `REVIEW_QUEUE_APPROVE_EMOJI`, `REVIEW_QUEUE_MODEL`. Set `REVIEW_QUEUE_DATA` to move the data directory; `config.json`, `state.json` and `snapshot.json` all live there.
+Each key can also be set with an environment variable: `REVIEW_QUEUE_CHANNELS` and `REVIEW_QUEUE_REPOS` (comma separated), `REVIEW_QUEUE_INTERVAL`, `REVIEW_QUEUE_REFRESH`, `REVIEW_QUEUE_MERGED_DAYS`, `REVIEW_QUEUE_APPROVE_EMOJI`, `REVIEW_QUEUE_MODEL`, `REVIEW_QUEUE_REPLY_TEXT`. Set `REVIEW_QUEUE_DATA` to move the data directory; `config.json`, `state.json` and `snapshot.json` all live there.
 
 ### Layout block
 
@@ -100,18 +115,18 @@ A chip in the header showing what you've spent on AI today. It's colored from gr
 
 ### Requirements
 
-`pnpm` and network access. It runs `pnpm dlx codeburn today --format json` through your login shell once a minute (and once when it starts), so the first run downloads [codeburn](https://www.npmjs.com/package/codeburn). Until the first result arrives the chip shows `$–`.
+`pnpm` and network access (with the default `command`). It runs the command through your login shell every `refreshSeconds` (and once when it starts), so the first run downloads [codeburn](https://www.npmjs.com/package/codeburn). Until the first result arrives the chip shows `$–`.
 
 ### Config
 
-There's no config file. Change these in [`mods/daily-spend/`](mods/daily-spend):
+Optional. Copy [`mods/daily-spend/config.example.json`](mods/daily-spend/config.example.json) to `~/.config/herdr-app/data/daily-spend/config.json` and edit it. It's read when herdr starts or the mod reloads.
 
-| Setting | Default | Where |
+| Key | Default | What it does |
 |---|---|---|
-| `DAILY_BUDGET` | `100` | `spend.js`: the daily spend, in dollars, at which the chip is fully red |
-| refresh interval | 60 seconds | `main.js`: the `cx.timer.every(60_000, …)` call |
-
-The color moves from green at $0 to red at `DAILY_BUDGET`.
+| `dailyBudget` | `100` | Daily spend, in dollars, at which the chip is fully red. The color moves from green at $0 to red at this amount |
+| `refreshSeconds` | `60` | How often the spend is re-read (minimum 15) |
+| `command` | `pnpm dlx codeburn today --format json` | The command that prints today's usage as JSON. It must print the same shape as codeburn's JSON output |
+| `shell` | `/bin/zsh` | The shell that runs `command` as a login shell (`<shell> -lc`), so `pnpm` is found on your `PATH` |
 
 ### Layout block
 

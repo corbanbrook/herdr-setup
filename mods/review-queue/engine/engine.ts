@@ -200,6 +200,7 @@ export interface Snapshot {
   channels: string[]
   repos: string[]
   approveEmoji: string
+  settings: Record<string, unknown>
   others: RowDto[]
   mine: RowDto[]
   error?: string
@@ -213,6 +214,20 @@ export function snapshot(): Snapshot {
     channels: config.slackChannels,
     repos: config.githubRepos,
     approveEmoji: config.approveEmoji,
+    settings: {
+      reposDir: config.reposDir,
+      repoPaths: config.repoPaths,
+      worktreesDir: config.worktreesDir,
+      ghPath: config.ghPath,
+      herdrPath: config.herdrPath,
+      fixTools: config.fixTools,
+      extraReviewInstructions: config.extraReviewInstructions,
+      extraFixInstructions: config.extraFixInstructions,
+      models: config.models,
+      slackReplyOnReview: config.slackReplyOnReview,
+      scanIntervalSeconds: config.scanIntervalSeconds,
+      refreshIntervalSeconds: config.refreshIntervalSeconds,
+    },
     others: othersRows().map(toDto),
     mine: mineRows().map(toDto),
     error: store.error,

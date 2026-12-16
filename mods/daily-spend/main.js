@@ -1,13 +1,15 @@
 import { View, div } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import { props, theme, openOverlay } from "herdr";
-import { spendNow, spendColor, usd, refreshSpend, renderSpend, spendPopupHeight } from "./spend.js";
+import { spendNow, spendColor, usd, refreshSpend, renderSpend, spendPopupHeight, loadSettings, refreshMs, lastAttempt } from "./spend.js";
 
 export default class Spend extends View {
   init(_props, cx) {
     if (props()?.spend) return;
-    refreshSpend();
-    cx.timer.every(60_000, () => refreshSpend());
+    loadSettings().then(() => refreshSpend());
+    cx.timer.every(5_000, () => {
+      if (Date.now() - lastAttempt() >= refreshMs()) refreshSpend();
+    });
   }
 
   render() {

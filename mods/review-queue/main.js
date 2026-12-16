@@ -10,8 +10,25 @@ import { exec, run, agents, panes, home, checking, theme, props, window, notify,
 
 const PROJECT = `${home()}/.config/herdr-app/mods/review-queue/engine`;
 const CLI = `${PROJECT}/cli.ts`;
-const REFRESH_EVERY_MS = 60_000;
-const SCAN_EVERY_MS = 300_000;
+const cfg = () => ({
+  reposDir: `${home()}/Projects`,
+  repoPaths: {},
+  worktreesDir: `${home()}/.herdr/worktrees`,
+  scanIntervalSeconds: 300,
+  refreshIntervalSeconds: 60,
+  ...(shared("rq.snap")?.settings ?? {}),
+});
+const refreshMs = () => Math.max(15, cfg().refreshIntervalSeconds) * 1000;
+const scanMs = () => Math.max(60, cfg().scanIntervalSeconds) * 1000;
+const repoDirOf = (row) => cfg().repoPaths?.[`${row.owner}/${row.repo}`] ?? `${cfg().reposDir}/${row.repo}`;
+const binCache = {};
+async function bin(name, override) {
+  if (override) return override;
+  if (binCache[name]) return binCache[name];
+  const r = await exec("/bin/sh", ["-c", `PATH="$PATH:/opt/homebrew/bin:/usr/local/bin:$HOME/.local/bin"; command -v ${name}`], { timeout: 10_000 }).catch(() => null);
+  const found = String(r?.stdout ?? "").trim().split("\n")[0];
+  return (binCache[name] = found || name);
+}
 const SNAPSHOT_FILE = `${home()}/.config/herdr-app/data/review-queue/snapshot.json`;
 
 const snapNow = () => shared("rq.snap") ?? null;
@@ -51,7 +68,7 @@ const CHECK = {
 const EFFORTS = ["low", "medium", "high", "xhigh", "max"];
 const CODEX_EFFORTS = ["low", "medium", "high", "xhigh", "max", "ultra"];
 const HARNESSES = { claude: "Claude Code", codex: "Codex" };
-const MODELS = [
+const BUILTIN_MODELS = [
   { harness: "claude", id: "claude-fable-5-2", name: "Fable 5.2", efforts: EFFORTS, def: "high" },
   { harness: "claude", id: "claude-opus-5-5", name: "Opus 5.5", efforts: EFFORTS, def: "medium" },
   { harness: "claude", id: "claude-sonnet-5-5", name: "Sonnet 5.5", efforts: EFFORTS, def: "high" },
@@ -61,7 +78,9 @@ const MODELS = [
   { harness: "codex", id: "gpt-6.1-terra", name: "GPT-6.1 Terra", efforts: CODEX_EFFORTS, def: "medium" },
   { harness: "codex", id: "gpt-6-luna", name: "GPT-6 Luna", efforts: EFFORTS, def: "medium" },
 ];
-const modelById = (id) => MODELS.find((m) => m.id === id) ?? MODELS[1];
+const allModels = () => cfg().models ?? BUILTIN_MODELS;
+const modelById = (id) => allModels().find((m) => m.id === id) ?? allModels()[1] ?? allModels()[0];
+const fixToolsList = () => cfg().fixTools ?? FIX_TOOLS;
 const FIX_TOOLS = [
   "Read", "Grep", "Glob", "Edit", "Write",
   "Bash(git:*)", "Bash(gh:*)", "Bash(make:*)", "Bash(pnpm:*)",
@@ -79,8 +98,6 @@ const entriesOf = (key) => {
 };
 const setEntries = (key, list) => setShared("rq.reviews", { ...reviewsMap(), [key]: list });
 
-const WORKTREES = `${home()}/.herdr/worktrees`;
-const GH = "/opt/homebrew/bin/gh";
 const sweeping = new Set();
 async function sweepOne(key, e) {
   let kept = null;
@@ -134,7 +151,7 @@ function sweepWorktrees() {
   for (const [key, v] of Object.entries(reviewsMap())) {
     for (const e of Array.isArray(v) ? v : [v]) {
       if (!e.worktree || sweeping.has(e.worktree) || open.has(e.tab) || Date.now() - e.startedAt < 60_000) continue;
-      if (!e.worktree.startsWith(`${WORKTREES}/`)) continue;
+      if (!e.worktree.startsWith(`${cfg().worktreesDir}/`)) continue;
       sweeping.add(e.worktree);
       sweepOne(key, e);
     }
@@ -142,7 +159,7 @@ function sweepWorktrees() {
 }
 
 function postSlackReply(row, e) {
-  if (!row.channel || !row.slackTs || e.slackReplied) return;
+  if (cfg().slackReplyOnReview === false || !row.channel || !row.slackTs || e.slackReplied) return;
   const mark = (patch) => setEntries(row.key, entriesOf(row.key).map((x) => (x.reviewUrl === e.reviewUrl ? { ...x, ...patch } : x)));
   mark({ slackReplied: true });
   exec("node", ["--no-warnings", CLI, "reply", row.key, e.reviewUrl], { cwd: PROJECT, timeout: 240_000 })
@@ -185,7 +202,7 @@ async function findPostedReview(row) {
   if (!me) return;
   linkBusy = true;
   try {
-    const r = await exec(GH, ["api", `repos/${row.owner}/${row.repo}/pulls/${row.number}/reviews`, "--paginate", "--jq", ".[] | [.user.login, .submitted_at, .html_url] | @tsv"], { timeout: 20_000 });
+    const r = await exec(await bin("gh", cfg().ghPath), ["api", `repos/${row.owner}/${row.repo}/pulls/${row.number}/reviews`, "--paginate", "--jq", ".[] | [.user.login, .submitted_at, .html_url] | @tsv"], { timeout: 20_000 });
     const mine = String(r.stdout ?? "").trim().split("\n").map((l) => l.split("\t"))
       .filter(([login, , url]) => login === me && url)
       .map(([, at, url]) => ({ at: Date.parse(at), url }))
@@ -248,7 +265,8 @@ function reviewState(key) {
 }
 
 async function startReview(row, { message, model, effort, mode = "review", pid }) {
-  const repoDir = `${home()}/Projects/${row.repo}`;
+  const repoDir = repoDirOf(row);
+  const WORKTREES = cfg().worktreesDir;
   const isRepo = (await exec("git", ["-C", repoDir, "rev-parse", "--git-dir"], { timeout: 10_000 }).catch(() => ({ code: 1 }))).code === 0;
   let folder = home();
   let worktree = null;
@@ -256,11 +274,11 @@ async function startReview(row, { message, model, effort, mode = "review", pid }
   let localBranch = null;
   const fix = mode === "fix";
   const id = Date.now().toString(36);
-  if (fix && !isRepo) throw new Error(`Fix needs a local clone of ${row.repo} in ~/Projects`);
+  if (fix && !isRepo) throw new Error(`Fix needs a local clone of ${row.repo} at ${repoDir}`);
   if (isRepo) {
     await exec("mkdir", ["-p", `${WORKTREES}/${row.repo}`]);
     if (fix) {
-      const info = await exec(GH, ["pr", "view", row.url, "--json", "headRefName,isCrossRepository,state"], { timeout: 30_000 }).catch((e) => ({ code: 1, stderr: String(e?.message ?? e) }));
+      const info = await exec(await bin("gh", cfg().ghPath), ["pr", "view", row.url, "--json", "headRefName,isCrossRepository,state"], { timeout: 30_000 }).catch((e) => ({ code: 1, stderr: String(e?.message ?? e) }));
       if (info.code !== 0) throw new Error(`Couldn't read the PR: ${firstLine(info.stderr)}`);
       const pr = JSON.parse(info.stdout);
       if (pr.state !== "OPEN") throw new Error("Fix only works on open pull requests");
@@ -292,12 +310,13 @@ async function startReview(row, { message, model, effort, mode = "review", pid }
     `1. List the threads: gh api graphql -f query='query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){pullRequest(number:$n){reviewThreads(first:100){nodes{id isResolved isOutdated path line comments(first:50){nodes{databaseId author{login} body url createdAt}}}}}}}' -f o=${row.owner} -f r=${row.repo} -F n=${row.number}. Skip threads that are already resolved.`,
     "2. For each unresolved thread, read the whole thread, including every reply, plus the PR description and conversation and the code it points at. Check the reviewer's claim against the code yourself; do not take it on trust.",
     "3. Decide whether the comment is valid before changing anything. It is not worth fixing if it is a nitpick (style or preference), out of this PR's scope, already discussed with a decision not to change it or to change it a different way (follow that decision), or simply mistaken. If it is valid, fix it.",
-    "4. To fix: make the smallest correct change and follow the repo conventions in AGENTS.md and CLAUDE.md. Run the relevant checks through the repo's make targets, not raw tool commands. Commit with a Conventional Commit message, one commit per logical fix, then push. Do not push if checks fail; fix them first.",
+    "4. To fix: make the smallest correct change and follow the repo conventions in AGENTS.md and CLAUDE.md. Run the repo's relevant checks the way its docs say to (its make targets or scripts), not ad-hoc tool commands. Commit with a Conventional Commit message, one commit per logical fix, then push. Do not push if checks fail; fix them first.",
     `5. Reply on the thread. After a fix, say which commit fixed it and how, in one or two sentences: gh api repos/${slug}/pulls/${row.number}/comments/<databaseId of the first comment in the thread>/replies -f body="Fixed in <short sha>: <what you changed>". If you are not fixing it, reply with a short, polite reason: which of the cases above applies and why.`,
     "6. Resolve the thread once you have replied: gh api graphql -f query='mutation($id:ID!){resolveReviewThread(input:{threadId:$id}){thread{isResolved}}}' -f id=<thread id>.",
     "",
     "Rules: only reply to and resolve threads you actually handled. If you cannot tell whether a comment is valid, or it needs a product decision, do not guess: leave the thread unresolved and ask me here in the terminal. Never merge, close or approve the PR, never force-push, and do not touch other branches.",
     "When you are done, print a short table of the threads with your decision for each and the commit or reason.",
+    cfg().extraFixInstructions ? `\n${cfg().extraFixInstructions}` : "",
     message?.trim() ? `\nExtra context from the person asking for this:\n${message.trim()}` : "",
   ].join("\n");
   const reviewPrompt = [
@@ -311,6 +330,7 @@ async function startReview(row, { message, model, effort, mode = "review", pid }
     "Only raise findings that matter: correctness bugs, security or data-handling problems, and missing or weak tests for risky behavior. Skip nitpicks: style, naming, formatting, wording, personal preference, and anything a linter or formatter would catch. Every finding must be specific, actionable and worth the author's time. If you find nothing significant, say so and post nothing.",
     "When you have findings, post them to the PR as one review with inline comments, so each one is a resolvable thread on the line it is about. Get the head commit with gh pr view --json headRefOid, then submit with gh api repos/<owner>/<repo>/pulls/<number>/reviews --input - (JSON on stdin) using event COMMENT, a short summary body, and a comments array of {path, line, side: \"RIGHT\", body}. Each comment covers one issue: say what is wrong, why it matters, and a suggested fix. Keep them concise. Never approve and never request changes; use event COMMENT only.",
     "Do not push, edit files, or change anything else on GitHub or in the working tree. When you are done, print a short summary of what you posted (or that you posted nothing) here in the terminal.",
+    cfg().extraReviewInstructions ? `\n${cfg().extraReviewInstructions}` : "",
     message?.trim() ? `\nExtra context from the person asking for this review:\n${message.trim()}` : "",
   ].join("\n");
   const prompt = fix ? fixPrompt : reviewPrompt;
@@ -319,11 +339,11 @@ async function startReview(row, { message, model, effort, mode = "review", pid }
     folder,
     argv: modelById(model).harness === "codex"
       ? ["codex", "-m", model, "-c", `model_reasoning_effort="${effort}"`, "-s", "workspace-write", "-c", "sandbox_workspace_write.network_access=true", ...(fix ? ["-c", `sandbox_workspace_write.writable_roots=["${repoDir}/.git"]`] : []), "-a", "never"]
-      : ["claude", "--allowedTools", (fix ? FIX_TOOLS : REVIEW_TOOLS).join(","), "--model", model, "--effort", effort],
+      : ["claude", "--allowedTools", (fix ? fixToolsList() : REVIEW_TOOLS).join(","), "--model", model, "--effort", effort],
     task: prompt,
     focus: false,
   };
-  const r = await exec(`${home()}/.local/bin/herdr-app`, ["do", "tab.new", JSON.stringify(args)], { timeout: 30_000 });
+  const r = await exec(await bin("herdr-app", cfg().herdrPath), ["do", "tab.new", JSON.stringify(args)], { timeout: 30_000 });
   const out = JSON.parse(r.stdout || "{}");
   if (!out.tab) {
     if (worktree) {
@@ -390,7 +410,11 @@ const reviewIcon = (rv, t, size = 13) => {
 };
 
 const formKey = (mode) => (mode === "fix" ? "rq.fixForm" : "rq.form");
-const formState = (mode) => shared(formKey(mode)) ?? { model: "claude-opus-5-5", effort: "high" };
+const formDefault = () => {
+  const m = allModels().find((x) => x.id === "claude-opus-5-5") ?? allModels()[0];
+  return { model: m.id, effort: m.efforts.includes("high") ? "high" : m.def };
+};
+const formState = (mode) => shared(formKey(mode)) ?? formDefault();
 const firstLine = (s) => String(s ?? "").trim().split("\n")[0];
 
 export default class ReviewQueue extends View {
@@ -404,7 +428,7 @@ export default class ReviewQueue extends View {
     this.fvFocus = cx.focus_handle();
     if (props()?.reviewForm) {
       this.ta = TextareaState.new({ placeholder: props().mode === "fix" ? "Anything the agent should keep in mind? (optional)" : "What should the reviewer focus on? (optional)", rows: 3 });
-      setShared(formKey(props().mode), { model: "claude-opus-5-5", effort: "high" });
+      setShared(formKey(props().mode), formDefault());
       this.menuOpen = props().openMenu === true;
       this.busy = false;
       this.formError = null;
@@ -431,7 +455,7 @@ export default class ReviewQueue extends View {
     cx.timer.every(500, () => runPendingJobs());
     cx.timer.every(5000, () => pollReviewLinks());
     this.refresh(cx);
-    cx.timer.every(REFRESH_EVERY_MS, (cx) => this.refresh(cx));
+    cx.timer.every(refreshMs(), (cx) => this.refresh(cx));
   }
 
   get snap() {
@@ -466,7 +490,7 @@ export default class ReviewQueue extends View {
       try {
         await runCli(["--no-scan"]);
         const last = Date.parse(snapNow()?.lastScan ?? "") || 0;
-        if (force || Date.now() - last > SCAN_EVERY_MS - 5_000) await runCli(force ? ["--slack"] : []);
+        if (force || Date.now() - last > scanMs() - 5_000) await runCli(force ? ["--slack"] : []);
       } catch (e) {
         setShared("rq.error", firstLine(e?.message ?? e));
       }
@@ -803,9 +827,9 @@ export default class ReviewQueue extends View {
         .when(on, (el) => el.child(svg("mods/workspace-chrome/check.svg").size(14).flex_none().text_color(t.foreground)));
     };
     const menu = v_flex().id("rv-model-menu").w(504).p(5).rounded(8).border_1().border_color(t.input).bg(t.popover)
-      .text_size(12.8).children(Object.keys(HARNESSES).flatMap((h) => [
+      .text_size(12.8).children(Object.keys(HARNESSES).filter((h) => allModels().some((md) => md.harness === h)).flatMap((h) => [
         div().px(8).pt(6).pb(4).text_size(11).text_color(t.dim).child(HARNESSES[h]),
-        ...MODELS.filter((md) => md.harness === h).map(item),
+        ...allModels().filter((md) => md.harness === h).map(item),
       ]));
     const select = Select.new("rv-model").accessibility_label("Model").track_focus(this.selFocus).open(this.menuOpen)
       .on_open_change((open, cx) => { this.menuOpen = open; cx.notify(); })

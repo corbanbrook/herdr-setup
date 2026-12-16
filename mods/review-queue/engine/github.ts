@@ -65,7 +65,7 @@ export async function fetchStatuses(
       try {
         let stdout = ''
         try {
-          ;({ stdout } = await run('gh', ['api', 'graphql', '-f', `query=${query}`], { timeout: 60_000 }))
+          ;({ stdout } = await run(config.ghPath || 'gh', ['api', 'graphql', '-f', `query=${query}`], { timeout: 60_000 }))
         } catch (e) {
           stdout = (e as { stdout?: string }).stdout ?? ''
         }
@@ -97,7 +97,7 @@ export async function fetchStatuses(
 
 export async function viewer(): Promise<{ login: string; name: string }> {
   try {
-    const { stdout } = await run('gh', ['api', 'user', '--jq', '[.login, .name] | @tsv'], { timeout: 30_000 })
+    const { stdout } = await run(config.ghPath || 'gh', ['api', 'user', '--jq', '[.login, .name] | @tsv'], { timeout: 30_000 })
     const [login = '', name = ''] = stdout.trim().split('\t')
     return { login, name }
   } catch {
@@ -123,7 +123,7 @@ const MINE_REPOS = config.githubRepos
 
 async function searchMine(extra: string[]): Promise<SearchHit[]> {
   const { stdout } = await run(
-    'gh',
+    config.ghPath || 'gh',
     ['search', 'prs', '--author', '@me', ...MINE_REPOS.flatMap((r) => ['--repo', r]), ...extra, '--limit', '100', '--json', 'number,repository,createdAt,closedAt'],
     { timeout: 60_000 },
   )
