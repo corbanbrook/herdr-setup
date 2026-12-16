@@ -436,6 +436,12 @@ const reviewIcon = (rv, t, size = 13) => {
   return wrap(svg("mods/workspace-chrome/check.svg").size(size).text_color("#6fcf8f"), rv.kind === "fix" ? "Fix finished" : "Review finished");
 };
 
+const btn = (id, label, bg, fg, onClick, border, disabled = false) =>
+  h_flex().id(id).h(32).px(14).items_center().rounded(8).border_1().border_color(border ?? bg).bg(bg).text_color(fg)
+    .when(disabled, (el) => el.opacity(0.45))
+    .when(!disabled, (el) => el.cursor_pointer().hover((x) => x.opacity(0.88)).on_click(onClick))
+    .child(label);
+
 const formKey = (mode) => (mode === "fix" ? "rq.fixForm" : "rq.form");
 const formDefault = () => {
   const m = allModels().find((x) => x.id === "claude-opus-5-5") ?? allModels()[0];
@@ -715,11 +721,10 @@ export default class ReviewQueue extends View {
   renderRequestDialog(cx, p) {
     const t = theme();
     const d = p.requestDialog;
-    const button = (id, label, bg, fg, onClick) =>
-      h_flex().id(id).h(32).px(14).items_center().rounded(8).border_1().border_color(id === "rq-no" ? t.input : bg).bg(bg)
-        .text_color(fg).cursor_pointer().hover((s) => s.opacity(0.88)).on_click(onClick).child(label);
+    const button = btn;
     const go = () => {
-      if (!d.channel) return;
+      if (!d.channel || this.posted) return;
+      this.posted = true;
       setShared("rq.outbox", [...(shared("rq.outbox") ?? []), { id: `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`, key: d.key, label: d.label, title: d.title, url: d.url }]);
       closeOverlay(p.overlay);
     };
@@ -737,8 +742,8 @@ export default class ReviewQueue extends View {
       .child(div().flex_1().min_h(0))
       .child(
         h_flex().justify_end().gap(8).text_size(12).flex_none()
-          .child(button("rq-no", "Cancel", t.raised, t.foreground, () => closeOverlay(p.overlay)))
-          .child(button("rq-post", "Post", t.solid, t.solid_foreground, go)),
+          .child(button("rq-no", "Cancel", t.raised, t.foreground, () => closeOverlay(p.overlay), t.input))
+          .child(button("rq-post", "Post", t.solid, t.solid_foreground, go, undefined, !d.channel || this.posted === true)),
       );
   }
 
@@ -862,6 +867,8 @@ export default class ReviewQueue extends View {
     const label = (text) => div().text_size(11).text_color(t.dim).child(text);
     const overlay = props().overlay;
     const submit = () => {
+      if (this.submitted) return;
+      this.submitted = true;
       const message = this.ta.value();
       const { model, effort } = fs;
       const pid = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
@@ -902,9 +909,7 @@ export default class ReviewQueue extends View {
     const select = Select.new("rv-model").accessibility_label("Model").track_focus(this.selFocus).open(this.menuOpen)
       .on_open_change((open, cx) => { this.menuOpen = open; cx.notify(); })
       .child(Popup.new("rv-model-list", trigger).anchor("bottom_left").when(this.menuOpen, (el) => el.content(menu)));
-    const button = (id, text, bg, fg, onClick, border) =>
-      h_flex().id(id).h(32).px(14).items_center().rounded(8).border_1().border_color(border ?? bg).bg(bg)
-        .text_color(fg).cursor_pointer().hover((s) => s.opacity(0.88)).on_click(onClick).child(text);
+    const button = btn;
     return v_flex().id("rq-review-form").size_full().min_h(0).p(18).gap(12).rounded(8).bg(t.popover).text_size(13)
       .child(h_flex().items_center().child(div().flex_1().text_size(15).font_semibold().text_color(t.foreground).child(mode === "fix" ? "Fix review comments" : "Start a review")).child(div().text_size(11).text_color(t.dim).child("Esc")))
       .child(
@@ -929,7 +934,7 @@ export default class ReviewQueue extends View {
       .child(
         h_flex().justify_end().gap(8).text_size(12).flex_none()
           .child(button("rv-cancel", "Cancel", t.raised, t.foreground, () => closeOverlay(overlay), t.input))
-          .child(button("rv-go", mode === "fix" ? "Start fix" : "Start review", t.solid, t.solid_foreground, submit)),
+          .child(button("rv-go", mode === "fix" ? "Start fix" : "Start review", t.solid, t.solid_foreground, submit, undefined, this.submitted === true)),
       );
   }
 
@@ -941,12 +946,13 @@ export default class ReviewQueue extends View {
     const th = threadsOf(r);
     const ci = { pass: "Passing", running: "Running", fail: "Failing", none: "No checks" }[r.checks] ?? "No checks";
     const ciColor = (CHECK[r.checks] ?? CHECK.none).color;
+    const approved = Boolean((shared("rq.approved") ?? {})[r.key]);
+    const approving = Boolean((shared("rq.approving") ?? {})[r.key]);
     const canApprove = r.approvable === true;
+    const jobActive = (kind, states) => reviewList(r.key).some((e) => (e.kind ?? "review") === kind && states.includes(e.state));
     const history = reviewList(r.key).slice().reverse().slice(0, 5);
     const goToReview = (tab) => { run("tab.select", { id: tab }); close(); };
-    const button = (id, label, bg, fg, onClick, border) =>
-      h_flex().id(id).h(32).px(14).items_center().rounded(8).border_1().border_color(border ?? bg).bg(bg)
-        .text_color(fg).cursor_pointer().hover((s) => s.opacity(0.88)).on_click(onClick).child(label);
+    const button = btn;
     const fact = (name, value, color, withDot) =>
       h_flex().items_center().gap(10).h(28)
         .child(div().w(104).flex_none().text_size(12).text_color(t.dim).child(name))
@@ -1070,20 +1076,18 @@ export default class ReviewQueue extends View {
           .when(r.mine === true && !r.done && r.resolved && r.status !== "merged" && Boolean(cfg().requestChannel), (el) => {
             const pending = (shared("rq.outbox") ?? []).some((x) => x.key === r.key);
             const again = Boolean((shared("rq.requested") ?? {})[r.key]);
-            return el.child(button("rq-request", pending ? "Requesting…" : again ? "Request again" : "Request review", t.raised, t.foreground, () => { if (!pending) this.openRequest(r); }, t.input));
+            return el.child(button("rq-request", pending ? "Requesting…" : again ? "Request again" : "Request review", t.raised, t.foreground, () => this.openRequest(r), t.input, pending));
           })
-          .when(r.mine === true && !r.done && r.resolved && r.unresolved > 0, (el) => el.child(button("rq-fix", "Fix", t.raised, t.foreground, () => this.openReviewForm(r, "fix"), t.input)))
-          .when(r.reviewable === true, (el) => el.child(button("rq-start", "Review", t.raised, t.foreground, () => this.openReviewForm(r), t.input)))
-          .when(canApprove, (el) => el.child(button("rq-approve", "Approve", t.solid, t.solid_foreground, () => this.askApprove(r)))),
+          .when(r.mine === true && !r.done && r.resolved && r.unresolved > 0, (el) => el.child(button("rq-fix", jobActive("fix", ["setup", "running", "blocked"]) ? "Fixing…" : "Fix", t.raised, t.foreground, () => this.openReviewForm(r, "fix"), t.input, jobActive("fix", ["setup", "running", "blocked"]))))
+          .when(r.reviewable === true, (el) => el.child(button("rq-start", "Review", t.raised, t.foreground, () => this.openReviewForm(r), t.input, jobActive("review", ["setup"]))))
+          .when(canApprove, (el) => el.child(button("rq-approve", approved ? "Approved" : approving ? "Approving…" : "Approve", t.solid, t.solid_foreground, () => this.askApprove(r), undefined, approved || approving))),
       );
   }
 
   renderDialog(cx, p) {
     const t = theme();
     const d = p.dialog;
-    const button = (id, label, bg, fg, onClick) =>
-      h_flex().id(id).h(32).px(14).items_center().rounded(8).border_1().border_color(id === "no" ? t.input : bg).bg(bg)
-        .text_color(fg).cursor_pointer().hover((s) => s.opacity(0.88)).on_click(onClick).child(label);
+    const button = btn;
     const confirm = () => this.approve(cx);
     return v_flex().id("rq-confirm").track_focus(this.handle)
       .on_key_down((e, cx) => {
@@ -1101,8 +1105,8 @@ export default class ReviewQueue extends View {
       .child(div().flex_1().min_h(0))
       .child(
         h_flex().justify_end().gap(8).text_size(12).flex_none()
-          .child(button("no", "Cancel", t.raised, t.foreground, () => closeOverlay(props().overlay)))
-          .child(button("yes", this.busy ? "Approving…" : "Approve", t.solid, t.solid_foreground, confirm)),
+          .child(button("no", "Cancel", t.raised, t.foreground, () => closeOverlay(props().overlay), t.input))
+          .child(button("yes", this.busy ? "Approving…" : "Approve", t.solid, t.solid_foreground, confirm, undefined, this.busy === true)),
       );
   }
 
@@ -1112,6 +1116,7 @@ export default class ReviewQueue extends View {
     cx.notify();
     const p = props();
     const d = p.dialog;
+    setShared("rq.approving", { ...(shared("rq.approving") ?? {}), [d.key]: true });
     cx.spawn(async (cx) => {
       let title = "Approved";
       let body = `${d.repo} ${d.label}`;
@@ -1136,6 +1141,8 @@ export default class ReviewQueue extends View {
         body = firstLine(e?.message ?? e);
         level = "error";
       }
+      const { [d.key]: _done, ...left } = shared("rq.approving") ?? {};
+      setShared("rq.approving", left);
       closeOverlay(p.overlay);
       notify({ title, body, level, timeout: 10000 });
     });
