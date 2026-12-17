@@ -26,7 +26,7 @@ Collect every message, top-level or in a thread, in which someone asks for a Git
 A PR is identified by a github.com/<owner>/<repo>/pull/<number> URL. If a message says "PR #123" or "#123" with no URL, use repository ${DEFAULT_REPO}.
 
 Reply with ONLY a JSON object, no prose and no code fence, of the form {"channels": [{"name": string, "id": string}], "requests": [ ... ]}. "channels" lists every channel above with its Slack channel ID (from slack_search_channels). Each element of "requests" is:
-{"owner": string, "repo": string, "number": number, "channel": string (the channel name without #), "channelId": string (that channel's Slack ID), "requester": string (the Slack display name of the poster), "slackTs": string (the message ts), "text": string (the message text, at most 140 characters)}
+{"owner": string, "repo": string, "number": number, "channel": string (the channel name without #), "channelId": string (that channel's Slack ID), "requester": string (the Slack display name of the poster), "slackTs": string (the exact "ts" field of the message that asks for the review, copied character for character from the Slack tool result; never computed from a permalink, a date or another message, and for a reply inside a thread it is the reply's own ts, not the thread's), "text": string (the message text, at most 140 characters)}
 If nothing qualifies use an empty "requests" list.`
 
 interface ClaudeResult {

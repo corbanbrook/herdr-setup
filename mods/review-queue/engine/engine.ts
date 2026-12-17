@@ -133,7 +133,7 @@ export async function approveRow(row: Row, say: (text: string, ok?: boolean) => 
   say(`Approved ${label} on GitHub. Adding :${config.approveEmoji}: on Slack…`)
   let result: ApproveResult = { github: true, slack: true }
   try {
-    await reactOnSlack(req.channel, req.slackTs)
+    await reactOnSlack(req.channel, req.slackTs, `https://github.com/${req.owner}/${req.repo}/pull/${req.number}`)
     say(`Approved ${label} on GitHub and reacted on Slack`)
   } catch (e) {
     const error = e instanceof Error ? e.message : String(e)

@@ -24,14 +24,14 @@ export async function approvePr(owner: string, repo: string, number: number): Pr
   }
 }
 
-export async function reactOnSlack(channel: string, slackTs: string): Promise<void> {
+export async function reactOnSlack(channel: string, slackTs: string, prUrl = ''): Promise<void> {
   if (!/^\d+\.\d+$/.test(slackTs)) throw new Error('no Slack message timestamp')
   if (!/^[\w.-]+$/.test(channel)) throw new Error('bad Slack channel')
   if (DRY) {
     await pause(800)
     return
   }
-  const prompt = `Do exactly one thing. Find the Slack channel named #${channel} with slack_search_channels, then add the reaction :${EMOJI}: to the message with ts ${slackTs} in that channel with slack_add_reaction. Do nothing else: never post, edit or read other messages. Reply with only "OK" if the reaction was added, or "ERROR: <reason>" otherwise.`
+  const prompt = `Do exactly one thing. Find the Slack channel named #${channel} with slack_search_channels, then add the reaction :${EMOJI}: to the message with ts ${slackTs} in that channel with slack_add_reaction. ${prUrl ? `If Slack says that message was not found, search #${channel} with slack_search_public for the text ${prUrl}, and add the same reaction to the single message there that asks for that PR to be reviewed (the most recent one if several). ` : ''}Do nothing else: never post or edit messages. Reply with only "OK" if the reaction was added, or "ERROR: <reason>" otherwise.`
   const { stdout } = await run(
     config.claudePath || 'claude',
     [
@@ -44,6 +44,7 @@ export async function reactOnSlack(channel: string, slackTs: string): Promise<vo
       '--allowedTools',
       'mcp__claude_ai_Slack__slack_search_channels',
       'mcp__claude_ai_Slack__slack_add_reaction',
+      'mcp__claude_ai_Slack__slack_search_public',
       '--disable-slash-commands',
       '--no-session-persistence',
     ],
