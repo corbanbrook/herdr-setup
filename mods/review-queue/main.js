@@ -131,10 +131,13 @@ function runOutbox() {
     const mark = (patch) => setShared("rq.outbox", (shared("rq.outbox") ?? []).map((x) => (x.id === j.id ? { ...x, ...patch } : x)));
     const drop = () => setShared("rq.outbox", (shared("rq.outbox") ?? []).filter((x) => x.id !== j.id));
     mark({ claimed: true });
+    const aid = j.at ?? Date.now();
+    setActions(j.key, [...actionsOf(j.key), { id: aid, kind: "request", at: aid, state: "running" }]);
     exec("node", ["--no-warnings", CLI, "request", j.key, j.title, j.url], { cwd: PROJECT, timeout: 240_000 })
       .then((r) => {
         let out = {};
         try { out = JSON.parse(r.stdout || "{}"); } catch {}
+        patchAction(j.key, aid, out.slack ? { state: "done", url: out.url || "", note: `#${out.channel}` } : { state: "failed", note: out.error ?? firstLine(r.stderr) });
         if (out.slack) {
           setShared("rq.requested", { ...(shared("rq.requested") ?? {}), [j.key]: { at: Date.now(), url: out.url || "" } });
           notify({ title: `Review requested: ${j.label}`, body: `Posted to #${out.channel}`, level: "success", timeout: 6000 });
@@ -142,7 +145,7 @@ function runOutbox() {
           notify({ title: `Couldn't request review: ${j.label}`, body: out.error ?? firstLine(r.stderr), level: "error", timeout: 12000 });
         }
       })
-      .catch((e) => notify({ title: `Couldn't request review: ${j.label}`, body: firstLine(e?.message ?? e), level: "error", timeout: 12000 }))
+      .catch((e) => { patchAction(j.key, aid, { state: "failed", note: firstLine(e?.message ?? e) }); notify({ title: `Couldn't request review: ${j.label}`, body: firstLine(e?.message ?? e), level: "error", timeout: 12000 }); })
       .finally(drop);
   }
 }
@@ -760,7 +763,7 @@ export default class ReviewQueue extends View {
     const go = () => {
       if (!d.channel || this.posted) return;
       this.posted = true;
-      setShared("rq.outbox", [...(shared("rq.outbox") ?? []), { id: `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`, key: d.key, label: d.label, title: d.title, url: d.url }]);
+      setShared("rq.outbox", [...(shared("rq.outbox") ?? []), { id: `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`, key: d.key, label: d.label, title: d.title, url: d.url, at: Date.now() }]);
       closeOverlay(p.overlay);
     };
     return v_flex().id("rq-request").track_focus(this.handle)
@@ -1036,7 +1039,8 @@ export default class ReviewQueue extends View {
         .child(label)
         .when(Boolean(icon), (el) => el.child(svg(icon).size(12).flex_none()));
     const actionRow = (h, i) => {
-      const [stText, stColor] = h.state === "running" ? ["Approving…", t.working] : h.state === "done" ? ["Approved on GitHub and Slack", "#6fcf8f"] : h.state === "partial" ? ["Approved on GitHub, Slack reaction failed", t.blocked] : [`Failed${h.note ? ` · ${h.note}` : ""}`, "#ff5f5f"];
+      const req = h.kind === "request";
+      const [stText, stColor] = req ? (h.state === "running" ? ["Posting to Slack…", t.working] : h.state === "done" ? [`Posted to ${h.note || "Slack"}`, "#6fcf8f"] : [`Failed${h.note ? ` · ${h.note}` : ""}`, "#ff5f5f"]) : h.state === "running" ? ["Approving…", t.working] : h.state === "done" ? ["Approved on GitHub and Slack", "#6fcf8f"] : h.state === "partial" ? ["Approved on GitHub, Slack reaction failed", t.blocked] : [`Failed${h.note ? ` · ${h.note}` : ""}`, "#ff5f5f"];
       return v_flex()
         .when(i > 0, (el) => el.child(div().h(1).mx(12).bg(t.input).opacity(0.6)))
         .child(
@@ -1044,17 +1048,18 @@ export default class ReviewQueue extends View {
             .child(div().w(16).flex_none().flex().items_center().justify_center().child(svg("mods/workspace-chrome/check.svg").size(14).text_color(stColor)))
             .child(
               v_flex().flex_1().min_w(0).gap(1)
-                .child(div().text_size(12.5).font_semibold().text_color(t.foreground).child("Approve"))
+                .child(div().text_size(12.5).font_semibold().text_color(t.foreground).child(req ? "Request review" : "Approve"))
                 .child(
                   h_flex().gap(5).items_center().text_size(11)
                     .child(div().min_w(0).truncate().text_color(stColor).child(stText))
                     .child(div().flex_none().text_color(t.dim).child(`· ${rel((Date.now() - h.at) / 1000)} ago`)),
                 ),
-            ),
+            )
+            .when(Boolean(h.url), (row) => row.child(ghost(`rq-hist-slack-${i}`, "View in Slack", "mods/review-queue/external-link.svg", () => { exec("open", [h.url]).catch(() => null); }, t.accent))),
         );
     };
     const histRow = (h, i) => {
-      if (h.kind === "approve") return actionRow(h, i);
+      if (h.kind === "approve" || h.kind === "request") return actionRow(h, i);
       const [stText, stColor] = statusOf(h);
       return v_flex()
         .when(i > 0, (el) => el.child(div().h(1).mx(12).bg(t.input).opacity(0.6)))
