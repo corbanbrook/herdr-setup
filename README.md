@@ -80,6 +80,7 @@ Only `slackChannels` and `githubRepos` are required. Everything else has a defau
 | `slackWorkspace` | none | Your Slack workspace name (`acme` for `acme.slack.com`). Makes the Slack link in the details dialog a direct permalink; without it the link goes through slack.com |
 | `slackReplyOnReview` | `true` | Reply in the Slack thread with a link when a review is posted |
 | `reviewReplyText` | `Added review comments:` | The text before the link in that reply (one line) |
+| `approveReplyText` | `Approved #{number}` | The reply Approve posts in the request thread, after adding the emoji (one line; `{number}` is the PR number) |
 
 Each key can also be set with an environment variable: `REVIEW_QUEUE_CHANNELS` and `REVIEW_QUEUE_REPOS` (comma separated), `REVIEW_QUEUE_INTERVAL`, `REVIEW_QUEUE_REFRESH`, `REVIEW_QUEUE_MERGED_DAYS`, `REVIEW_QUEUE_APPROVE_EMOJI`, `REVIEW_QUEUE_MODEL`, `REVIEW_QUEUE_REPLY_TEXT`, `REVIEW_QUEUE_REQUEST_MESSAGE`. Set `REVIEW_QUEUE_DATA` to move the data directory; `config.json`, `state.json` and `snapshot.json` all live there.
 
@@ -145,3 +146,16 @@ It's a block mod, so it needs its own block next to your tab bar. For example, t
 ```
 
 Make the `daily-spend` block wider if your amounts run long.
+
+### Developing the review-queue mod
+
+The mod UI is `main.js` plus `lib/` (state helpers, queues, prompts, widgets). Everything that talks to GitHub or Slack lives in `engine/`, a small TypeScript CLI run with Node's native type stripping. Tests need no framework:
+
+```sh
+cd mods/review-queue/engine
+pnpm install
+pnpm test        # node --test, always in dry-run mode, never touches Slack or GitHub
+pnpm typecheck   # tsc --noEmit
+```
+
+Engine errors are appended to `engine.log` in the mod's data folder (`~/.config/herdr-app/data/review-queue/`).

@@ -1,21 +1,11 @@
-import { execFile } from 'node:child_process'
-import { tmpdir } from 'node:os'
-import { promisify } from 'node:util'
 import { config } from './config.ts'
+import { askClaude, slackTools } from './claude.ts'
 import type { ReviewRequest } from './types.ts'
-
-const run = promisify(execFile)
 
 const CHANNELS = config.slackChannels
 const DEFAULT_REPO = config.githubRepos[0] ?? ''
-const MODEL = config.model
 
-const TOOLS = [
-  'mcp__claude_ai_Slack__slack_search_channels',
-  'mcp__claude_ai_Slack__slack_read_channel',
-  'mcp__claude_ai_Slack__slack_read_thread',
-  'mcp__claude_ai_Slack__slack_read_user_profile',
-]
+const TOOLS = slackTools('slack_search_channels', 'slack_read_channel', 'slack_read_thread', 'slack_read_user_profile')
 
 const prompt = (sinceIso: string) => `Read-only task. Never post, react or edit anything in Slack.
 
@@ -26,31 +16,15 @@ Collect every message, top-level or in a thread, in which someone asks for a Git
 A PR is identified by a github.com/<owner>/<repo>/pull/<number> URL. If a message says "PR #123" or "#123" with no URL, use repository ${DEFAULT_REPO}.
 
 Reply with ONLY a JSON object, no prose and no code fence, of the form {"channels": [{"name": string, "id": string}], "requests": [ ... ]}. "channels" lists every channel above with its Slack channel ID (from slack_search_channels). Each element of "requests" is:
-{"owner": string, "repo": string, "number": number, "channel": string (the channel name without #), "channelId": string (that channel's Slack ID), "requester": string (the Slack display name of the poster), "slackTs": string (the exact "ts" field of the message that asks for the review, copied character for character from the Slack tool result; never computed from a permalink, a date or another message, and for a reply inside a thread it is the reply's own ts, not the thread's), "text": string (the message text, at most 140 characters)}
+{"owner": string, "repo": string, "number": number, "channel": string (the channel name without #), "channelId": string (that channel's Slack ID), "requester": string (the Slack display name of the poster), "slackTs": string (the exact "ts" field of the message that asks for the review, copied character for character from the Slack tool result; never computed from a permalink, a date or another message, and for a reply inside a thread it is the reply's own ts, not the thread's), "threadTs": string (the ts of the parent message of the thread this message is in, copied exactly from the Slack tool result; the same as slackTs when the message is not a reply), "text": string (the message text, at most 140 characters)}
 If nothing qualifies use an empty "requests" list.`
 
-interface ClaudeResult {
-  is_error?: boolean
-  result?: string
+export async function scanSlack(sinceIso: string): Promise<{ requests: ReviewRequest[]; channels: Record<string, string> }> {
+  const text = await askClaude('scan', prompt(sinceIso), TOOLS, 5 * 60_000, 16 * 1024 * 1024)
+  return parseScanReply(text, CHANNELS)
 }
 
-export async function scanSlack(sinceIso: string): Promise<{ requests: ReviewRequest[]; channels: Record<string, string> }> {
-  const args = [
-    '-p',
-    prompt(sinceIso),
-    '--model',
-    MODEL,
-    '--output-format',
-    'json',
-    '--allowedTools',
-    ...TOOLS,
-    '--disable-slash-commands',
-    '--no-session-persistence',
-  ]
-  const { stdout } = await run(config.claudePath || 'claude', args, { cwd: tmpdir(), timeout: 5 * 60_000, maxBuffer: 16 * 1024 * 1024 })
-  const out = JSON.parse(stdout) as ClaudeResult
-  if (out.is_error || typeof out.result !== 'string') throw new Error(`claude failed: ${out.result ?? 'no result'}`)
-  const text = out.result
+export function parseScanReply(text: string, allowedChannels: string[]): { requests: ReviewRequest[]; channels: Record<string, string> } {
   const objStart = text.indexOf('{')
   const arrStart = text.indexOf('[')
   let parsed: unknown
@@ -69,7 +43,7 @@ export async function scanSlack(sinceIso: string): Promise<{ requests: ReviewReq
     for (const c of channelList as { name?: unknown; id?: unknown }[]) {
       const name = String(c?.name ?? '').replace(/^#/, '')
       const id = String(c?.id ?? '')
-      if (CHANNELS.includes(name) && /^[A-Z0-9]{6,}$/.test(id)) channels[name] = id
+      if (allowedChannels.includes(name) && /^[A-Z0-9]{6,}$/.test(id)) channels[name] = id
     }
   }
   const requests = parsed.flatMap((item): ReviewRequest[] => {
@@ -82,8 +56,9 @@ export async function scanSlack(sinceIso: string): Promise<{ requests: ReviewReq
         number: Number(r.number),
         requester: String(r.requester ?? '?'),
         slackTs: String(r.slackTs ?? ''),
-        channel: CHANNELS.includes(String(r.channel ?? '').replace(/^#/, '')) ? String(r.channel).replace(/^#/, '') : (CHANNELS[0] ?? ''),
+        channel: allowedChannels.includes(String(r.channel ?? '').replace(/^#/, '')) ? String(r.channel).replace(/^#/, '') : (allowedChannels[0] ?? ''),
         channelId: /^[A-Z0-9]{6,}$/.test(String(r.channelId ?? '')) ? String(r.channelId) : undefined,
+        threadTs: /^\d+\.\d+$/.test(String(r.threadTs ?? '')) ? String(r.threadTs) : undefined,
         text: String(r.text ?? ''),
       },
     ]

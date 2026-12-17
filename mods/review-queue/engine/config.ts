@@ -30,6 +30,7 @@ export interface Config {
   models: ModelOption[] | null
   slackReplyOnReview: boolean
   reviewReplyText: string
+  approveReplyText: string
   requestChannel: string
   requestMessage: string
   slackWorkspace: string
@@ -55,6 +56,7 @@ const DEFAULTS: Config = {
   models: null,
   slackReplyOnReview: true,
   reviewReplyText: 'Added review comments:',
+  approveReplyText: 'Approved #{number}',
   requestChannel: '',
   requestMessage: 'Please review: `{title}` {url}',
   slackWorkspace: '',
@@ -73,21 +75,25 @@ function load(): Config {
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code !== 'ENOENT') fail(e instanceof Error ? e.message : String(e))
   }
+  return parseConfig(raw)
+}
+
+export function parseConfig(raw: Record<string, unknown>, env: NodeJS.ProcessEnv = process.env): Config {
   for (const key of Object.keys(raw)) if (!(key in DEFAULTS)) fail(`unknown setting "${key}"`)
 
-  const str = (key: keyof Config, env: string): string => {
-    const v = process.env[env] ?? raw[key] ?? DEFAULTS[key]
+  const str = (key: keyof Config, envName: string): string => {
+    const v = env[envName] ?? raw[key] ?? DEFAULTS[key]
     if (typeof v !== 'string' || v.trim() === '') fail(`"${key}" must be a non-empty string`)
     return v.trim()
   }
-  const num = (key: keyof Config, env: string, min: number): number => {
-    const v = process.env[env] !== undefined ? Number(process.env[env]) : (raw[key] ?? DEFAULTS[key])
+  const num = (key: keyof Config, envName: string, min: number): number => {
+    const v = env[envName] !== undefined ? Number(env[envName]) : (raw[key] ?? DEFAULTS[key])
     if (typeof v !== 'number' || !Number.isFinite(v) || v < min) fail(`"${key}" must be a number of at least ${min}`)
     return v
   }
 
-  const list = (key: 'slackChannels' | 'githubRepos', env: string): string[] => {
-    const fromEnv = process.env[env]?.split(',')
+  const list = (key: 'slackChannels' | 'githubRepos', envName: string): string[] => {
+    const fromEnv = env[envName]?.split(',')
     const v = fromEnv ?? raw[key] ?? DEFAULTS[key]
     if (!Array.isArray(v) || v.length === 0 || v.some((x) => typeof x !== 'string' || x.trim() === '')) {
       fail(`set "${key}" in ${FILE}, for example ${key === 'slackChannels' ? '["team-reviews"]' : '["owner/repo"]'}`)
@@ -142,6 +148,8 @@ function load(): Config {
   if (slackWorkspace !== '' && !/^[a-z0-9-]+$/i.test(slackWorkspace)) fail('"slackWorkspace" must be your workspace name, such as acme for acme.slack.com')
   const replyText = str('reviewReplyText', 'REVIEW_QUEUE_REPLY_TEXT')
   if (/[\r\n]/.test(replyText)) fail('"reviewReplyText" must be a single line')
+  const approveText = str('approveReplyText', 'REVIEW_QUEUE_APPROVE_TEXT')
+  if (/[\r\n]/.test(approveText)) fail('"approveReplyText" must be a single line')
 
   return {
     slackChannels: [...new Set(slackChannels)],
@@ -163,6 +171,7 @@ function load(): Config {
     models: modelsRaw as ModelOption[] | null,
     slackReplyOnReview: bool('slackReplyOnReview'),
     reviewReplyText: replyText,
+    approveReplyText: approveText,
     requestChannel: requestChannel || slackChannels[0] || '',
     requestMessage,
     slackWorkspace,

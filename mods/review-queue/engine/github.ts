@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { config } from './config.ts'
+import { logError } from './log.ts'
 import { keyOf, type Checks, type PrInfo, type Status } from './types.ts'
 
 const run = promisify(execFile)
@@ -70,7 +71,8 @@ export async function fetchStatuses(
           stdout = (e as { stdout?: string }).stdout ?? ''
         }
         data = (JSON.parse(stdout) as { data?: typeof data }).data
-      } catch {
+      } catch (e) {
+        logError('github statuses', e)
         return
       }
       group.forEach((p, i) => {
@@ -100,7 +102,8 @@ export async function viewer(): Promise<{ login: string; name: string }> {
     const { stdout } = await run(config.ghPath || 'gh', ['api', 'user', '--jq', '[.login, .name] | @tsv'], { timeout: 30_000 })
     const [login = '', name = ''] = stdout.trim().split('\t')
     return { login, name }
-  } catch {
+  } catch (e) {
+    logError('github viewer', e)
     return { login: '', name: '' }
   }
 }

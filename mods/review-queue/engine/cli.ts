@@ -1,3 +1,4 @@
+import { logError } from './log.ts'
 import { renameSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
@@ -25,7 +26,9 @@ async function refresh(forceSlack: boolean, noScan: boolean): Promise<void> {
     const file = join(process.env.REVIEW_QUEUE_DATA ?? join(homedir(), '.config', 'herdr-app', 'data', 'review-queue'), 'snapshot.json')
     writeFileSync(`${file}.tmp`, out)
     renameSync(`${file}.tmp`, file)
-  } catch {}
+  } catch (e) {
+    logError('write snapshot', e)
+  }
   process.stdout.write(out)
 }
 
@@ -49,7 +52,7 @@ async function reply(key: string, url: string): Promise<void> {
   if (!req || !req.channel || !req.slackTs) return fail(`${key} has no tracked Slack request`)
   if (!url.startsWith(`https://github.com/${req.owner}/${req.repo}/pull/${req.number}#pullrequestreview-`) || /\s/.test(url)) return fail('not a review link for this PR')
   try {
-    await replyOnSlack(req.channel, req.slackTs, `${config.reviewReplyText} ${url}`)
+    await replyOnSlack(req.channel, req.threadTs ?? req.slackTs, `https://github.com/${req.owner}/${req.repo}/pull/${req.number}`, `${config.reviewReplyText} ${url}`)
   } catch (e) {
     return fail(e instanceof Error ? e.message.split('\n')[0] : String(e))
   }

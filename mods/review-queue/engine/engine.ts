@@ -1,4 +1,5 @@
-import { approvePr, reactOnSlack } from './actions.ts'
+import { logError } from './log.ts'
+import { acknowledgeOnSlack, approvePr } from './actions.ts'
 import { config } from './config.ts'
 import { DONE, prUrl, rowStatus, sortRows, type Row } from './format.ts'
 import { fetchMine, fetchStatuses, viewer } from './github.ts'
@@ -48,6 +49,7 @@ export async function scan(): Promise<void> {
     state.lastScan = started
     await refreshStatuses()
   } catch (e) {
+    logError('slack scan', e)
     store.error = e instanceof Error ? e.message.split('\n')[0] : String(e)
   } finally {
     store.scanning = false
@@ -130,14 +132,14 @@ export async function approveRow(row: Row, say: (text: string, ok?: boolean) => 
     return { github: false, slack: false, error }
   }
   if (info) infos.set(keyOf(req), { ...info, status: 'approved' })
-  say(`Approved ${label} on GitHub. Adding :${config.approveEmoji}: on Slack…`)
+  say(`Approved ${label} on GitHub. Updating the Slack thread…`)
   let result: ApproveResult = { github: true, slack: true }
   try {
-    await reactOnSlack(req.channel, req.slackTs, `https://github.com/${req.owner}/${req.repo}/pull/${req.number}`)
-    say(`Approved ${label} on GitHub and reacted on Slack`)
+    await acknowledgeOnSlack(req.channel, req.threadTs ?? req.slackTs, `https://github.com/${req.owner}/${req.repo}/pull/${req.number}`, config.approveReplyText.replaceAll('{number}', String(req.number)))
+    say(`Approved ${label} on GitHub and updated the Slack thread`)
   } catch (e) {
     const error = e instanceof Error ? e.message : String(e)
-    say(`Approved ${label} on GitHub, but the Slack reaction failed: ${error}`, false)
+    say(`Approved ${label} on GitHub, but the Slack thread was not updated: ${error}`, false)
     result = { github: true, slack: false, error }
   }
   if (process.env.REVIEW_QUEUE_DRY_RUN !== '1') {

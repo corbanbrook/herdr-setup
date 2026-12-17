@@ -9,6 +9,7 @@ export interface ReviewRequest {
   slackTs: string
   channel: string
   channelId?: string
+  threadTs?: string
   text: string
 }
 
