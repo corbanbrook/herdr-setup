@@ -479,6 +479,7 @@ export default class ReviewQueue extends View {
       return;
     }
     if (checking()) return;
+    setShared("rq.approving", {});
     if (!snapNow()) {
       exec("cat", [SNAPSHOT_FILE]).then((r) => {
         if (snapNow() || r.code !== 0) return;
@@ -1098,10 +1099,10 @@ export default class ReviewQueue extends View {
     const t = theme();
     const d = p.dialog;
     const button = btn;
-    const confirm = () => this.approve(cx);
+    const confirm = (_e, cx) => this.approve(cx);
     return v_flex().id("rq-confirm").track_focus(this.handle)
       .on_key_down((e, cx) => {
-        if (e.key === "enter") confirm();
+        if (e.key === "enter") confirm(e, cx);
         else if (e.key === "escape") closeOverlay(props().overlay);
         else return;
         cx.stop_propagation();
