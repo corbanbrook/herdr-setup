@@ -1032,7 +1032,7 @@ export default class ReviewQueue extends View {
     const slackHref = r.slackUrl || (reqInfo && typeof reqInfo === "object" ? reqInfo.url : "") || "";
     const slackRow = slackHref ? mkLinkRow("rq-slack", "Slack", slackHref, r.mine ? "Review request message" : `Request in #${r.channel || "slack"}`, "Open the Slack message") : null;
     const dot = (c) => div().size(7).flex_none().rounded(4).bg(c);
-    const statusOf = (h) => h.state === "setup" ? ["Setting up worktree…", t.working] : h.state === "failed" ? [`Couldn't start · ${h.failed}`, "#ff5f5f"] : h.state === "running" ? ["In progress", t.working] : h.state === "blocked" ? ["Needs you", t.blocked] : ["Finished", "#6fcf8f"];
+    const statusOf = (h) => h.state === "setup" ? ["Setting up worktree…", t.working] : h.state === "failed" ? [`Couldn't start · ${h.failed}`, "#ff5f5f"] : h.state === "running" ? [h.kind === "fix" ? "Fixing…" : "Reviewing…", t.working] : h.state === "blocked" ? ["Needs you", t.blocked] : ["Finished", "#6fcf8f"];
     const ghost = (id, label, icon, onClick, color) =>
       h_flex().id(id).h(24).px(8).gap(5).flex_none().items_center().rounded(6).text_size(11.5).text_color(color ?? t.foreground)
         .cursor_pointer().hover((x) => x.bg(t.hover)).on_click(onClick)
@@ -1071,7 +1071,7 @@ export default class ReviewQueue extends View {
                 .child(
                   h_flex().gap(6).items_center()
                     .child(div().text_size(12.5).font_semibold().text_color(t.foreground).child(modelById(h.model).name))
-                    .when(h.kind === "fix", (el) => el.child(h_flex().h(16).px(6).items_center().rounded(8).border_1().border_color(t.accent).text_size(10.5).text_color(t.accent).child("Fix")))
+                    .child(h_flex().h(16).px(6).items_center().rounded(8).border_1().border_color(h.kind === "fix" ? t.accent : t.dim).text_size(10.5).text_color(h.kind === "fix" ? t.accent : t.muted).child(h.kind === "fix" ? "Fix" : "Review"))
                     .child(h_flex().h(16).px(6).items_center().rounded(8).bg(t.selected).text_size(10.5).text_color(t.muted).child(h.effort)),
                 )
                 .child(
