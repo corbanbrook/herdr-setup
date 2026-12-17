@@ -942,7 +942,10 @@ export default class ReviewQueue extends View {
 
   renderDetail(cx, r0) {
     const live = [...(this.snap?.others ?? []), ...(this.snap?.mine ?? [])].find((x) => x.key === r0.key);
-    const r = live ? { ...r0, ...live } : r0;
+    const merged = live ? { ...r0, ...live } : r0;
+    const r = (shared("rq.approved") ?? {})[merged.key] && merged.status === "ready" ? { ...merged, status: "approved" } : merged;
+    r.approvable = !r.mine && !r.done && r.resolved && r.status !== "approved";
+    r.reviewable = !r.done && r.resolved;
     const t = theme();
     const b = BADGE[r.status] ?? BADGE.unknown;
     const th = threadsOf(r);
