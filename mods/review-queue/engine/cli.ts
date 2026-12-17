@@ -67,12 +67,13 @@ async function request(key: string, title: string, url: string): Promise<void> {
   if (!config.requestChannel) return fail('no Slack channel configured')
   const clean = title.replace(/[\r\n]+/g, ' ').replace(/`/g, "'").trim().slice(0, 300)
   if (!clean) return fail('the PR has no title')
+  let url2 = ''
   try {
-    await postOnSlack(config.requestChannel, config.requestMessage.replaceAll('{title}', clean).replaceAll('{url}', url))
+    url2 = await postOnSlack(config.requestChannel, config.requestMessage.replaceAll('{title}', clean).replaceAll('{url}', url))
   } catch (e) {
     return fail(e instanceof Error ? e.message.split('\n')[0] : String(e))
   }
-  process.stdout.write(`${JSON.stringify({ slack: true, channel: config.requestChannel })}\n`)
+  process.stdout.write(`${JSON.stringify({ slack: true, channel: config.requestChannel, url: url2 })}\n`)
 }
 
 if (cmd === 'refresh') await refresh(arg === '--slack' || flags.includes('--slack'), arg === '--no-scan' || flags.includes('--no-scan'))

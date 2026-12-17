@@ -25,16 +25,16 @@ Collect every message, top-level or in a thread, in which someone asks for a Git
 
 A PR is identified by a github.com/<owner>/<repo>/pull/<number> URL. If a message says "PR #123" or "#123" with no URL, use repository ${DEFAULT_REPO}.
 
-Reply with ONLY a JSON array, no prose and no code fence. Each element:
-{"owner": string, "repo": string, "number": number, "channel": string (the channel name without #), "requester": string (the Slack display name of the poster), "slackTs": string (the message ts), "text": string (the message text, at most 140 characters)}
-If nothing qualifies reply with [].`
+Reply with ONLY a JSON object, no prose and no code fence, of the form {"channels": [{"name": string, "id": string}], "requests": [ ... ]}. "channels" lists every channel above with its Slack channel ID (from slack_search_channels). Each element of "requests" is:
+{"owner": string, "repo": string, "number": number, "channel": string (the channel name without #), "channelId": string (that channel's Slack ID), "requester": string (the Slack display name of the poster), "slackTs": string (the message ts), "text": string (the message text, at most 140 characters)}
+If nothing qualifies use an empty "requests" list.`
 
 interface ClaudeResult {
   is_error?: boolean
   result?: string
 }
 
-export async function scanSlack(sinceIso: string): Promise<ReviewRequest[]> {
+export async function scanSlack(sinceIso: string): Promise<{ requests: ReviewRequest[]; channels: Record<string, string> }> {
   const args = [
     '-p',
     prompt(sinceIso),
@@ -50,12 +50,29 @@ export async function scanSlack(sinceIso: string): Promise<ReviewRequest[]> {
   const { stdout } = await run(config.claudePath || 'claude', args, { cwd: tmpdir(), timeout: 5 * 60_000, maxBuffer: 16 * 1024 * 1024 })
   const out = JSON.parse(stdout) as ClaudeResult
   if (out.is_error || typeof out.result !== 'string') throw new Error(`claude failed: ${out.result ?? 'no result'}`)
-  const start = out.result.indexOf('[')
-  const end = out.result.lastIndexOf(']')
-  if (start < 0 || end < start) throw new Error(`no JSON array in reply: ${out.result.slice(0, 200)}`)
-  const parsed: unknown = JSON.parse(out.result.slice(start, end + 1))
-  if (!Array.isArray(parsed)) throw new Error('reply was not an array')
-  return parsed.flatMap((item): ReviewRequest[] => {
+  const text = out.result
+  const objStart = text.indexOf('{')
+  const arrStart = text.indexOf('[')
+  let parsed: unknown
+  let channelList: unknown = []
+  if (objStart >= 0 && (arrStart < 0 || objStart < arrStart)) {
+    const obj = JSON.parse(text.slice(objStart, text.lastIndexOf('}') + 1)) as { channels?: unknown; requests?: unknown }
+    parsed = obj.requests
+    channelList = obj.channels
+  } else {
+    if (arrStart < 0) throw new Error(`no JSON in reply: ${text.slice(0, 200)}`)
+    parsed = JSON.parse(text.slice(arrStart, text.lastIndexOf(']') + 1))
+  }
+  if (!Array.isArray(parsed)) throw new Error('reply was not a list of requests')
+  const channels: Record<string, string> = {}
+  if (Array.isArray(channelList)) {
+    for (const c of channelList as { name?: unknown; id?: unknown }[]) {
+      const name = String(c?.name ?? '').replace(/^#/, '')
+      const id = String(c?.id ?? '')
+      if (CHANNELS.includes(name) && /^[A-Z0-9]{6,}$/.test(id)) channels[name] = id
+    }
+  }
+  const requests = parsed.flatMap((item): ReviewRequest[] => {
     const r = item as Partial<ReviewRequest>
     if (!r.owner || !r.repo || !Number.isInteger(r.number)) return []
     return [
@@ -66,8 +83,10 @@ export async function scanSlack(sinceIso: string): Promise<ReviewRequest[]> {
         requester: String(r.requester ?? '?'),
         slackTs: String(r.slackTs ?? ''),
         channel: CHANNELS.includes(String(r.channel ?? '').replace(/^#/, '')) ? String(r.channel).replace(/^#/, '') : (CHANNELS[0] ?? ''),
+        channelId: /^[A-Z0-9]{6,}$/.test(String(r.channelId ?? '')) ? String(r.channelId) : undefined,
         text: String(r.text ?? ''),
       },
     ]
   })
+  return { requests, channels }
 }

@@ -77,6 +77,7 @@ Only `slackChannels` and `githubRepos` are required. Everything else has a defau
 | `extraFixInstructions` | empty | Text added to every fix prompt, for example how to run your checks |
 | `requestChannel` | first of `slackChannels` | Channel the Request review button posts to |
 | `requestMessage` | ``Please review: `{title}` {url}`` | Template for that message, one line; `{url}` is required, `{title}` is optional |
+| `slackWorkspace` | none | Your Slack workspace name (`acme` for `acme.slack.com`). Makes the Slack link in the details dialog a direct permalink; without it the link goes through slack.com |
 | `slackReplyOnReview` | `true` | Reply in the Slack thread with a link when a review is posted |
 | `reviewReplyText` | `Added review comments:` | The text before the link in that reply (one line) |
 

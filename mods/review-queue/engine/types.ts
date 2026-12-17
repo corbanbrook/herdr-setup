@@ -8,6 +8,7 @@ export interface ReviewRequest {
   requester: string
   slackTs: string
   channel: string
+  channelId?: string
   text: string
 }
 
@@ -34,6 +35,7 @@ export interface TrackedRequest extends ReviewRequest {
 
 export interface State {
   lastScan?: string
+  channelIds?: Record<string, string>
   requests: Record<string, TrackedRequest>
 }
 

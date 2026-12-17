@@ -136,7 +136,7 @@ function runOutbox() {
         let out = {};
         try { out = JSON.parse(r.stdout || "{}"); } catch {}
         if (out.slack) {
-          setShared("rq.requested", { ...(shared("rq.requested") ?? {}), [j.key]: Date.now() });
+          setShared("rq.requested", { ...(shared("rq.requested") ?? {}), [j.key]: { at: Date.now(), url: out.url || "" } });
           notify({ title: `Review requested: ${j.label}`, body: `Posted to #${out.channel}`, level: "success", timeout: 6000 });
         } else {
           notify({ title: `Couldn't request review: ${j.label}`, body: out.error ?? firstLine(r.stderr), level: "error", timeout: 12000 });
@@ -436,10 +436,11 @@ const reviewIcon = (rv, t, size = 13) => {
   return wrap(svg("mods/workspace-chrome/check.svg").size(size).text_color("#6fcf8f"), rv.kind === "fix" ? "Fix finished" : "Review finished");
 };
 
-const btn = (id, label, bg, fg, onClick, border, disabled = false) =>
-  h_flex().id(id).h(32).px(14).items_center().rounded(8).border_1().border_color(border ?? bg).bg(bg).text_color(fg)
+const btn = (id, label, bg, fg, onClick, border, disabled = false, icon) =>
+  h_flex().id(id).h(32).px(14).gap(6).items_center().rounded(8).border_1().border_color(border ?? bg).bg(bg).text_color(fg)
     .when(disabled, (el) => el.opacity(0.45))
     .when(!disabled, (el) => el.cursor_pointer().hover((x) => x.opacity(0.88)).on_click(onClick))
+    .when(Boolean(icon), (el) => el.child(svg(icon).size(13).flex_none()))
     .child(label);
 
 const formKey = (mode) => (mode === "fix" ? "rq.fixForm" : "rq.form");
@@ -971,17 +972,25 @@ export default class ReviewQueue extends View {
       h_flex().id(id).size(22).flex_none().items_center().justify_center().rounded(6).cursor_pointer().text_color(t.muted)
         .hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip(tip).on_click(onClick)
         .child(svg(`mods/review-queue/${icon}.svg`).size(13));
-    const linkRow = h_flex().items_center().gap(10).h(28)
-      .child(div().w(104).flex_none().text_size(12).text_color(t.dim).child("GitHub"))
+    const mkLinkRow = (id, name, href, text, tip) => h_flex().items_center().gap(10).h(28)
+      .child(div().w(104).flex_none().text_size(12).text_color(t.dim).child(name))
       .child(
-        h_flex().id("rq-open").min_w(0).gap(5).items_center().cursor_pointer().text_color(t.accent)
-          .hover((x) => x.opacity(0.8)).tooltip("Open on GitHub")
-          .on_click(() => { exec("open", [r.url]).catch(() => null); })
-          .child(div().min_w(0).truncate().text_size(12.5).child(r.url.replace(/^https?:\/\//, "")))
+        h_flex().id(`${id}-open`).min_w(0).gap(5).items_center().cursor_pointer().text_color(t.accent)
+          .hover((x) => x.opacity(0.8)).tooltip(tip)
+          .on_click(() => { exec("open", [href]).catch(() => null); })
+          .child(div().min_w(0).truncate().text_size(12.5).child(text))
           .child(svg("mods/review-queue/external-link.svg").size(12).flex_none()),
       )
       .child(div().flex_1())
-      .child(iconBtn("rq-copy", "copy", "Copy link", copyLink));
+      .child(iconBtn(`${id}-copy`, "copy", "Copy link", () => {
+        exec("sh", ["-c", 'printf %s "$1" | pbcopy', "sh", href])
+          .then(() => notify({ title: "Link copied", body: href, level: "success", timeout: 2500 }))
+          .catch(() => notify({ title: "Couldn't copy the link", level: "error" }));
+      }));
+    const linkRow = mkLinkRow("rq", "GitHub", r.url, r.url.replace(/^https?:\/\//, ""), "Open on GitHub");
+    const reqInfo = (shared("rq.requested") ?? {})[r.key];
+    const slackHref = r.slackUrl || (reqInfo && typeof reqInfo === "object" ? reqInfo.url : "") || "";
+    const slackRow = slackHref ? mkLinkRow("rq-slack", "Slack", slackHref, r.mine ? "Review request message" : `Request in #${r.channel || "slack"}`, "Open the Slack message") : null;
     const dot = (c) => div().size(7).flex_none().rounded(4).bg(c);
     const statusOf = (h) => h.state === "setup" ? ["Setting up worktree…", t.working] : h.state === "failed" ? [`Couldn't start · ${h.failed}`, "#ff5f5f"] : h.state === "running" ? ["In progress", t.working] : h.state === "blocked" ? ["Needs you", t.blocked] : ["Finished", "#6fcf8f"];
     const ghost = (id, label, icon, onClick, color) =>
@@ -1031,6 +1040,7 @@ export default class ReviewQueue extends View {
     const factsCard = v_flex().rounded(10).border_1().border_color(t.input).bg(t.surface).px(12).py(6)
       .child(fact(r.mine ? "Opened" : "Asked", `${ageOf(r.openedAt)} ago${!r.mine && r.channel ? ` in #${r.channel}` : ""}`))
       .child(linkRow)
+      .when(Boolean(slackRow), (el) => el.child(slackRow))
       .child(fact("Updated", r.updatedAt ? `${agoOf(r.updatedAt)} ago` : "–"))
       .child(fact("Checks", ci, ciColor, true))
       .child(fact("Review threads", th.total > 0 ? `${th.text} resolved` : "None", th.total > 0 ? th.color : t.dim, th.total > 0));
@@ -1075,8 +1085,8 @@ export default class ReviewQueue extends View {
         h_flex().justify_end().gap(8).text_size(12).flex_none()
           .when(r.mine === true && !r.done && r.resolved && r.status !== "merged" && Boolean(cfg().requestChannel), (el) => {
             const pending = (shared("rq.outbox") ?? []).some((x) => x.key === r.key);
-            const again = Boolean((shared("rq.requested") ?? {})[r.key]);
-            return el.child(button("rq-request", pending ? "Requesting…" : again ? "Request again" : "Request review", t.raised, t.foreground, () => this.openRequest(r), t.input, pending));
+            const sent = Boolean(reqInfo) || Boolean(r.slackUrl);
+            return el.child(button("rq-request", pending ? "Requesting…" : sent ? "Review requested" : "Request review", t.raised, sent ? t.muted : t.foreground, () => this.openRequest(r), t.input, pending || sent, sent && !pending ? "mods/workspace-chrome/check.svg" : undefined));
           })
           .when(r.mine === true && !r.done && r.resolved && r.unresolved > 0, (el) => el.child(button("rq-fix", jobActive("fix", ["setup", "running", "blocked"]) ? "Fixing…" : "Fix", t.raised, t.foreground, () => this.openReviewForm(r, "fix"), t.input, jobActive("fix", ["setup", "running", "blocked"]))))
           .when(r.reviewable === true, (el) => el.child(button("rq-start", "Review", t.raised, t.foreground, () => this.openReviewForm(r), t.input, jobActive("review", ["setup"]))))

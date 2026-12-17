@@ -39,7 +39,9 @@ export async function scan(): Promise<void> {
   try {
     const since = state.lastScan ? new Date(Date.parse(state.lastScan) - OVERLAP_MS) : new Date(Date.now() - FIRST_LOOKBACK_MS)
     const started = new Date().toISOString()
-    for (const r of await scanSlack(since.toISOString())) {
+    const found = await scanSlack(since.toISOString())
+    state.channelIds = { ...state.channelIds, ...found.channels }
+    for (const r of found.requests) {
       const k = keyOf(r)
       state.requests[k] = { ...r, ...state.requests[k], text: r.text, requester: r.requester, firstSeen: state.requests[k]?.firstSeen ?? started }
     }
@@ -163,11 +165,25 @@ export interface RowDto {
   mergedAt: string
   channel: string
   slackTs: string
+  slackUrl: string
   resolved: boolean
   done: boolean
 }
 
 const primary = config.githubRepos[0]
+
+export function slackLink(channel: string, channelId: string, ts: string): string {
+  const digits = ts.replace('.', '')
+  if (!/^\d{10,}$/.test(digits) || !/^[A-Z0-9]{6,}$/.test(channelId)) return ''
+  const ws = config.slackWorkspace
+  return ws ? `https://${ws}.slack.com/archives/${channelId}/p${digits}` : `https://slack.com/app_redirect?channel=${channelId}&message_ts=${ts}`
+}
+
+function slackUrlOf(r: Row): string {
+  const req = r.req.channel ? r.req : Object.values(state.requests).find((x) => keyOf(x) === keyOf(r.req))
+  if (!req?.channel || !req.slackTs) return ''
+  return slackLink(req.channel, req.channelId ?? state.channelIds?.[req.channel] ?? '', req.slackTs)
+}
 
 export function toDto(r: Row): RowDto {
   return {
@@ -188,6 +204,7 @@ export function toDto(r: Row): RowDto {
     mergedAt: r.info?.mergedAt ?? '',
     channel: r.req.channel,
     slackTs: r.req.slackTs,
+    slackUrl: slackUrlOf(r),
     resolved: r.info !== undefined,
     done: DONE.includes(rowStatus(r)),
   }

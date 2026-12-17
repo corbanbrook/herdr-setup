@@ -32,6 +32,7 @@ export interface Config {
   reviewReplyText: string
   requestChannel: string
   requestMessage: string
+  slackWorkspace: string
 }
 
 const DEFAULTS: Config = {
@@ -56,6 +57,7 @@ const DEFAULTS: Config = {
   reviewReplyText: 'Added review comments:',
   requestChannel: '',
   requestMessage: 'Please review: `{title}` {url}',
+  slackWorkspace: '',
 }
 
 const FILE = join(process.env.REVIEW_QUEUE_DATA ?? join(homedir(), '.config', 'herdr-app', 'data', 'review-queue'), 'config.json')
@@ -136,6 +138,8 @@ function load(): Config {
   if (/[\r\n]/.test(requestMessage) || !requestMessage.includes('{url}')) fail('"requestMessage" must be a single line that contains {url}, and may contain {title}')
   const requestChannel = (typeof raw.requestChannel === 'string' ? raw.requestChannel : '').trim().replace(/^#/, '')
   if (requestChannel !== '' && !/^[\w.-]+$/.test(requestChannel)) fail('"requestChannel" must be a channel name such as team-reviews')
+  const slackWorkspace = (typeof raw.slackWorkspace === 'string' ? raw.slackWorkspace : '').trim().replace(/^https?:\/\//, '').replace(/\.slack\.com.*$/, '')
+  if (slackWorkspace !== '' && !/^[a-z0-9-]+$/i.test(slackWorkspace)) fail('"slackWorkspace" must be your workspace name, such as acme for acme.slack.com')
   const replyText = str('reviewReplyText', 'REVIEW_QUEUE_REPLY_TEXT')
   if (/[\r\n]/.test(replyText)) fail('"reviewReplyText" must be a single line')
 
@@ -161,6 +165,7 @@ function load(): Config {
     reviewReplyText: replyText,
     requestChannel: requestChannel || slackChannels[0] || '',
     requestMessage,
+    slackWorkspace,
   }
 }
 
