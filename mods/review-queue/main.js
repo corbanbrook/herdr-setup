@@ -147,6 +147,30 @@ function runOutbox() {
   }
 }
 
+function runApprovals() {
+  for (const j of shared("rq.approveQueue") ?? []) {
+    if (j.claimed) continue;
+    const drop = () => setShared("rq.approveQueue", (shared("rq.approveQueue") ?? []).filter((x) => x.key !== j.key));
+    setShared("rq.approveQueue", (shared("rq.approveQueue") ?? []).map((x) => (x.key === j.key ? { ...x, claimed: true } : x)));
+    const finish = (title, body, level) => {
+      const { [j.key]: _done, ...left } = shared("rq.approving") ?? {};
+      setShared("rq.approving", left);
+      drop();
+      notify({ title, body, level, timeout: 10000 });
+    };
+    exec("node", ["--no-warnings", CLI, "approve", j.key], { cwd: PROJECT, timeout: 300_000 })
+      .then((r) => {
+        let out = {};
+        try { out = JSON.parse(r.stdout || "{}"); } catch {}
+        if (!out.github) return finish("Approval failed", out.error ?? firstLine(r.stderr), "error");
+        setShared("rq.approved", { ...(shared("rq.approved") ?? {}), [j.key]: true });
+        if (!out.slack) return finish("Approved on GitHub, Slack reaction failed", out.error ?? "", "warning");
+        finish("Approved", `${j.repo} ${j.label}`, "success");
+      })
+      .catch((e) => finish("Approval failed", firstLine(e?.message ?? e), "error"));
+  }
+}
+
 function runPendingJobs() {
   for (const [key, v] of Object.entries(reviewsMap())) {
     for (const e of Array.isArray(v) ? v : [v]) {
@@ -480,6 +504,7 @@ export default class ReviewQueue extends View {
     }
     if (checking()) return;
     setShared("rq.approving", {});
+    setShared("rq.approveQueue", []);
     if (!snapNow()) {
       exec("cat", [SNAPSHOT_FILE]).then((r) => {
         if (snapNow() || r.code !== 0) return;
@@ -487,7 +512,7 @@ export default class ReviewQueue extends View {
       }).catch(() => null);
     }
     cx.timer.every(3000, (cx) => { if (Object.keys(reviewsMap()).length > 0) { sweepWorktrees(); cx.notify(); } });
-    cx.timer.every(500, () => { runPendingJobs(); runOutbox(); });
+    cx.timer.every(500, () => { runPendingJobs(); runOutbox(); runApprovals(); });
     cx.timer.every(5000, () => pollReviewLinks());
     this.refresh(cx);
     cx.timer.every(refreshMs(), (cx) => this.refresh(cx));
@@ -1102,10 +1127,10 @@ export default class ReviewQueue extends View {
     const t = theme();
     const d = p.dialog;
     const button = btn;
-    const confirm = (_e, cx) => this.approve(cx);
+    const confirm = () => this.approve();
     return v_flex().id("rq-confirm").track_focus(this.handle)
       .on_key_down((e, cx) => {
-        if (e.key === "enter") confirm(e, cx);
+        if (e.key === "enter") confirm();
         else if (e.key === "escape") closeOverlay(props().overlay);
         else return;
         cx.stop_propagation();
@@ -1124,41 +1149,13 @@ export default class ReviewQueue extends View {
       );
   }
 
-  approve(cx) {
+  approve() {
     if (this.busy) return;
     this.busy = true;
-    cx.notify();
     const p = props();
     const d = p.dialog;
     setShared("rq.approving", { ...(shared("rq.approving") ?? {}), [d.key]: true });
-    cx.spawn(async (cx) => {
-      let title = "Approved";
-      let body = `${d.repo} ${d.label}`;
-      let level = "success";
-      try {
-        const r = await exec("node", ["--no-warnings", CLI, "approve", d.key], { cwd: PROJECT, timeout: 300_000 });
-        const out = JSON.parse(r.stdout || "{}");
-        if (!out.github) {
-          title = "Approval failed";
-          body = out.error ?? firstLine(r.stderr);
-          level = "error";
-        } else {
-          setShared("rq.approved", { ...(shared("rq.approved") ?? {}), [d.key]: true });
-          if (!out.slack) {
-            title = "Approved on GitHub, Slack reaction failed";
-            body = out.error ?? "";
-            level = "warning";
-          }
-        }
-      } catch (e) {
-        title = "Approval failed";
-        body = firstLine(e?.message ?? e);
-        level = "error";
-      }
-      const { [d.key]: _done, ...left } = shared("rq.approving") ?? {};
-      setShared("rq.approving", left);
-      closeOverlay(p.overlay);
-      notify({ title, body, level, timeout: 10000 });
-    });
+    setShared("rq.approveQueue", [...(shared("rq.approveQueue") ?? []), { key: d.key, repo: d.repo, label: d.label }]);
+    closeOverlay(p.overlay);
   }
 }
