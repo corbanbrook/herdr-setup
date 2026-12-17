@@ -147,12 +147,19 @@ function runOutbox() {
   }
 }
 
+const actionsOf = (key) => (shared("rq.actions") ?? {})[key] ?? [];
+const setActions = (key, list) => setShared("rq.actions", { ...(shared("rq.actions") ?? {}), [key]: list.slice(-10) });
+const patchAction = (key, id, patch) => setActions(key, actionsOf(key).map((a) => (a.id === id ? { ...a, ...patch } : a)));
+
 function runApprovals() {
   for (const j of shared("rq.approveQueue") ?? []) {
     if (j.claimed) continue;
     const drop = () => setShared("rq.approveQueue", (shared("rq.approveQueue") ?? []).filter((x) => x.key !== j.key));
     setShared("rq.approveQueue", (shared("rq.approveQueue") ?? []).map((x) => (x.key === j.key ? { ...x, claimed: true } : x)));
+    const id = j.at ?? Date.now();
+    setActions(j.key, [...actionsOf(j.key), { id, kind: "approve", at: id, state: "running" }]);
     const finish = (title, body, level) => {
+      patchAction(j.key, id, { state: level === "success" ? "done" : level === "warning" ? "partial" : "failed", note: body });
       const { [j.key]: _done, ...left } = shared("rq.approving") ?? {};
       setShared("rq.approving", left);
       drop();
@@ -505,6 +512,7 @@ export default class ReviewQueue extends View {
     if (checking()) return;
     setShared("rq.approving", {});
     setShared("rq.approveQueue", []);
+    setShared("rq.actions", Object.fromEntries(Object.entries(shared("rq.actions") ?? {}).map(([k, l]) => [k, l.map((a) => (a.state === "running" ? { ...a, state: "failed", note: "Interrupted" } : a))])));
     if (!snapNow()) {
       exec("cat", [SNAPSHOT_FILE]).then((r) => {
         if (snapNow() || r.code !== 0) return;
@@ -980,7 +988,7 @@ export default class ReviewQueue extends View {
     const approving = Boolean((shared("rq.approving") ?? {})[r.key]);
     const canApprove = r.approvable === true;
     const jobActive = (kind, states) => reviewList(r.key).some((e) => (e.kind ?? "review") === kind && states.includes(e.state));
-    const history = reviewList(r.key).slice().reverse().slice(0, 5);
+    const history = [...reviewList(r.key).map((e) => ({ ...e, _t: e.startedAt })), ...actionsOf(r.key).map((a) => ({ ...a, _t: a.at }))].sort((a, b) => b._t - a._t).slice(0, 6);
     const goToReview = (tab) => { run("tab.select", { id: tab }); close(); };
     const button = btn;
     const fact = (name, value, color, withDot) =>
@@ -1027,7 +1035,26 @@ export default class ReviewQueue extends View {
         .cursor_pointer().hover((x) => x.bg(t.hover)).on_click(onClick)
         .child(label)
         .when(Boolean(icon), (el) => el.child(svg(icon).size(12).flex_none()));
+    const actionRow = (h, i) => {
+      const [stText, stColor] = h.state === "running" ? ["Approving…", t.working] : h.state === "done" ? ["Approved on GitHub and Slack", "#6fcf8f"] : h.state === "partial" ? ["Approved on GitHub, Slack reaction failed", t.blocked] : [`Failed${h.note ? ` · ${h.note}` : ""}`, "#ff5f5f"];
+      return v_flex()
+        .when(i > 0, (el) => el.child(div().h(1).mx(12).bg(t.input).opacity(0.6)))
+        .child(
+          h_flex().id(`rq-hist-${i}`).h(46).px(12).gap(10).items_center()
+            .child(div().w(16).flex_none().flex().items_center().justify_center().child(svg("mods/workspace-chrome/check.svg").size(14).text_color(stColor)))
+            .child(
+              v_flex().flex_1().min_w(0).gap(1)
+                .child(div().text_size(12.5).font_semibold().text_color(t.foreground).child("Approve"))
+                .child(
+                  h_flex().gap(5).items_center().text_size(11)
+                    .child(div().min_w(0).truncate().text_color(stColor).child(stText))
+                    .child(div().flex_none().text_color(t.dim).child(`· ${rel((Date.now() - h.at) / 1000)} ago`)),
+                ),
+            ),
+        );
+    };
     const histRow = (h, i) => {
+      if (h.kind === "approve") return actionRow(h, i);
       const [stText, stColor] = statusOf(h);
       return v_flex()
         .when(i > 0, (el) => el.child(div().h(1).mx(12).bg(t.input).opacity(0.6)))
@@ -1103,7 +1130,7 @@ export default class ReviewQueue extends View {
           v_flex().gap(6)
             .child(
               h_flex().items_center().gap(6).px(2)
-                .child(div().text_size(11).font_semibold().text_color(t.dim).child("Jobs"))
+                .child(div().text_size(11).font_semibold().text_color(t.dim).child("History"))
                 .child(div().text_size(11).text_color(t.dim).child(String(entriesOf(r.key).length))),
             )
             .child(v_flex().rounded(10).border_1().border_color(t.input).bg(t.surface).children(history.map(histRow))),
@@ -1155,7 +1182,7 @@ export default class ReviewQueue extends View {
     const p = props();
     const d = p.dialog;
     setShared("rq.approving", { ...(shared("rq.approving") ?? {}), [d.key]: true });
-    setShared("rq.approveQueue", [...(shared("rq.approveQueue") ?? []), { key: d.key, repo: d.repo, label: d.label }]);
+    setShared("rq.approveQueue", [...(shared("rq.approveQueue") ?? []), { key: d.key, repo: d.repo, label: d.label, at: Date.now() }]);
     closeOverlay(p.overlay);
   }
 }

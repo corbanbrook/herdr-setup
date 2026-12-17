@@ -27,7 +27,7 @@ A sidebar list of the pull requests people have asked you to review, plus your o
 
 - **Team tab:** PRs people asked you to review in your Slack channels, with author, age, check status and how many review threads are resolved.
 - **Me tab:** your own open and recently merged PRs.
-- **Details dialog:** click any PR for its facts, a link to GitHub, and a **Jobs** history of every AI review or fix you've run on it.
+- **Details dialog:** click any PR for its facts, a link to GitHub, and a **History** of every AI review, fix and approval you've run on it.
 - **Review:** starts an AI reviewer on the PR. It reviews the code, then posts one GitHub review with inline, resolvable comments (no nitpicks). When that review appears, the mod replies in the Slack thread of the original request with "Added review comments: <link>".
 - **Fix** (your own PRs with unresolved threads): starts an agent that works through each unresolved review thread. It first decides whether the comment is valid, since it may be a nitpick, out of scope, or already discussed. If valid it fixes it, commits, and pushes to the PR branch. It then replies on the thread with the commit and a short description, or with the reason it didn't fix it, and resolves the thread.
 - **Request review** (your own PRs): posts a message in your Slack channel asking for a review, like ``Please review: `<pr title>` <pr link>``. A confirm dialog shows the exact message first, and the post runs in the background.
