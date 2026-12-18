@@ -7,19 +7,21 @@
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, Textarea, TextareaState, Select, Popup } from "gpui-base";
 import { exec, run, checking, theme, props, window, notify, setBadge, openOverlay, closeOverlay, shared, setShared } from "herdr";
-import { PROJECT, CLI, cfg, refreshMs, scanMs, SNAPSHOT_FILE, snapNow, isLoading, mergeSnap, reviewsMap, entriesOf, setEntries, actionsOf, requestText, firstLine, approvedMap, approvingMap, requestedMap, outbox, approveQueue, cliJson } from "./lib/store.js";
+import { PROJECT, CLI, cfg, refreshMs, scanMs, SNAPSHOT_FILE, snapNow, isLoading, mergeSnap, reviewsMap, entriesOf, setEntries, actionsOf, requestText, firstLine, approvedMap, approvingMap, requestedMap, outbox, approveQueue, mergingMap, mergeQueue, patchRow, cliJson } from "./lib/store.js";
 import { HARNESSES, allModels, modelById, formKey, formDefault, formState } from "./lib/models.js";
 import { reviewList, reviewState } from "./lib/review-state.js";
 import { sweepWorktrees, runPendingJobs } from "./lib/jobs.js";
-import { runOutbox, runApprovals, pollReviewLinks, findPostedReview } from "./lib/queues.js";
+import { runOutbox, runApprovals, runMerges, pollReviewLinks, findPostedReview } from "./lib/queues.js";
 import { BADGE, CHECK, COLOR, EXTRA, extraChip, statusBadge, ageOf, agoOf, avatarOf, btn, copyText, openUrl, rel, reviewIcon, threadsOf } from "./lib/widgets.js";
 
 export default class ReviewQueue extends View {
   init(_props, cx) {
-    this.tab = 0;
+    this.tab = props()?.tab === 1 ? 1 : 0;
     this.menuOpen = false;
     this.wTab = 0;
     this.seen = null;
+    this.refreshKeys = new Set();
+    this.followUps = [];
     this.handle = cx.focus_handle();
     this.selFocus = cx.focus_handle();
     this.fvFocus = cx.focus_handle();
@@ -45,13 +47,15 @@ export default class ReviewQueue extends View {
       this.ta.focus();
       return;
     }
-    if (props()?.dialog || props()?.requestDialog || props()?.detail || props()?.filterMenu) {
+    if (props()?.dialog || props()?.requestDialog || props()?.mergeDialog || props()?.detail || props()?.filterMenu) {
       this.handle.focus();
       return;
     }
     if (checking()) return;
     approvingMap.clear();
     approveQueue.clear();
+    mergingMap.clear();
+    mergeQueue.clear();
     setShared("rq.actions", Object.fromEntries(Object.entries(shared("rq.actions") ?? {}).map(([k, l]) => [k, l.map((a) => (a.state === "running" ? { ...a, state: "failed", note: "Interrupted" } : a))])));
     if (!snapNow()) {
       exec("cat", [SNAPSHOT_FILE]).then((r) => {
@@ -60,7 +64,23 @@ export default class ReviewQueue extends View {
       }).catch(() => null);
     }
     cx.timer.every(3000, (cx) => { if (Object.keys(reviewsMap()).length > 0) { sweepWorktrees(); cx.notify(); } });
-    cx.timer.every(500, () => { runPendingJobs(); runOutbox(); runApprovals(); });
+    const afterAction = (key) => {
+      this.refreshKeys.add(key);
+      this.followUps.push({ key, at: Date.now() + 8000 });
+    };
+    cx.timer.every(500, () => {
+      runPendingJobs();
+      runOutbox();
+      runApprovals(afterAction);
+      runMerges(afterAction);
+      const due = this.followUps.filter((f) => Date.now() >= f.at);
+      if (due.length > 0) {
+        this.followUps = this.followUps.filter((f) => !due.includes(f));
+        due.forEach((f) => this.refreshKeys.add(f.key));
+      }
+      for (const key of this.refreshKeys) this.refreshOne(key);
+      this.refreshKeys.clear();
+    });
     cx.timer.every(5000, () => pollReviewLinks());
     this.refresh(cx);
     cx.timer.every(refreshMs(), (cx) => this.refresh(cx));
@@ -106,6 +126,12 @@ export default class ReviewQueue extends View {
     });
   }
 
+  refreshOne(key) {
+    cliJson(["pr", key], 60_000)
+      .then((out) => { if (out.ok) patchRow(key, out.row); })
+      .catch(() => null);
+  }
+
   announce(snap) {
     const open = snap.others.filter((x) => !x.done);
     const keys = new Set(open.map((x) => x.key));
@@ -117,6 +143,16 @@ export default class ReviewQueue extends View {
       }
     }
     this.seen = keys;
+  }
+
+  askMerge(row) {
+    openOverlay({
+      mod: "review-queue",
+      kind: "dialog",
+      width: 480,
+      height: 250,
+      props: { mergeDialog: { key: row.key, label: row.label, repo: `${row.owner}/${row.repo}`, title: row.title, checks: row.checks } },
+    });
   }
 
   askApprove(row) {
@@ -135,6 +171,7 @@ export default class ReviewQueue extends View {
     if (p.filterMenu) return this.renderFilterMenu();
     if (p.detail) return this.renderDetail(cx, p.detail);
     if (p.dialog) return this.renderDialog(cx, p);
+    if (p.mergeDialog) return this.renderMergeDialog(cx, p);
     if (p.requestDialog) return this.renderRequestDialog(cx, p);
     if (p.compact) return this.renderCompact(cx);
     return this.renderFull(cx);
@@ -327,7 +364,7 @@ export default class ReviewQueue extends View {
   }
 
   expand() {
-    openOverlay({ mod: "review-queue", kind: "dialog", width: 1100, height: 680, props: {} });
+    openOverlay({ mod: "review-queue", kind: "dialog", width: 1100, height: 680, props: { tab: this.wTab } });
   }
 
   renderCompact(cx) {
@@ -374,7 +411,7 @@ export default class ReviewQueue extends View {
             .child(
               h_flex().items_center().gap(5).min_w(0).text_size(11)
                 .when(Boolean(EXTRA[r.status]), (el) => el.child(div().flex_none().text_color(EXTRA[r.status].color).child(EXTRA[r.status].label)).child(div().text_color(t.dim).child("·")))
-                .child(div().min_w(0).truncate().text_color(t.dim).child(r.status === "merged" && r.mergedAt ? `${mine ? "" : `${r.author.split(" ")[0]} · `}merged ${agoOf(r.mergedAt)} ago` : mine ? `${b.label} · ${ageOf(r.openedAt)}` : `${r.author.split(" ")[0]} · ${ageOf(r.openedAt)}`)),
+                .child(div().min_w(0).truncate().text_color(t.dim).child(r.status === "merged" && r.mergedAt ? `${mine ? "" : `${r.author.split(" ")[0]} · `}merged ${agoOf(r.mergedAt)} ago` : mine ? ageOf(r.openedAt) : `${r.author.split(" ")[0]} · ${ageOf(r.openedAt)}`)),
             ),
         );
     };
@@ -582,7 +619,8 @@ export default class ReviewQueue extends View {
         .when(Boolean(icon), (el) => el.child(svg(icon).size(12).flex_none()));
     const actionRow = (h, i) => {
       const req = h.kind === "request";
-      const [stText, stColor] = req ? (h.state === "running" ? ["Posting to Slack…", t.working] : h.state === "done" ? [`Posted to ${h.note || "Slack"}`, COLOR.good] : [`Failed${h.note ? ` · ${h.note}` : ""}`, COLOR.bad]) : h.state === "running" ? ["Approving…", t.working] : h.state === "done" ? ["Approved on GitHub, Slack thread updated", COLOR.good] : h.state === "partial" ? ["Approved on GitHub, nothing posted to Slack", t.blocked] : [`Failed${h.note ? ` · ${h.note}` : ""}`, COLOR.bad];
+      const mrg = h.kind === "merge";
+      const [stText, stColor] = mrg ? (h.state === "running" ? ["Merging…", t.working] : h.state === "done" ? [`Merged${h.note ? ` · ${h.note}` : ""}`, COLOR.good] : [`Failed${h.note ? ` · ${h.note}` : ""}`, COLOR.bad]) : req ? (h.state === "running" ? ["Posting to Slack…", t.working] : h.state === "done" ? [`Posted to ${h.note || "Slack"}`, COLOR.good] : [`Failed${h.note ? ` · ${h.note}` : ""}`, COLOR.bad]) : h.state === "running" ? ["Approving…", t.working] : h.state === "done" ? ["Approved on GitHub, Slack thread updated", COLOR.good] : h.state === "partial" ? ["Approved on GitHub, nothing posted to Slack", t.blocked] : [`Failed${h.note ? ` · ${h.note}` : ""}`, COLOR.bad];
       return v_flex()
         .when(i > 0, (el) => el.child(div().h(1).mx(12).bg(t.input).opacity(0.6)))
         .child(
@@ -590,7 +628,7 @@ export default class ReviewQueue extends View {
             .child(div().w(16).flex_none().flex().items_center().justify_center().child(h.state === "running" ? svg("mods/workspace-chrome/spinner.svg").size(14).text_color(stColor).spin(900) : svg("mods/workspace-chrome/check.svg").size(14).text_color(stColor)))
             .child(
               v_flex().flex_1().min_w(0).gap(1)
-                .child(div().text_size(12.5).font_semibold().text_color(t.foreground).child(req ? "Request review" : "Approve"))
+                .child(div().text_size(12.5).font_semibold().text_color(t.foreground).child(mrg ? "Merge" : req ? "Request review" : "Approve"))
                 .child(
                   h_flex().gap(5).items_center().text_size(11)
                     .child(div().min_w(0).truncate().text_color(stColor).child(stText))
@@ -601,7 +639,7 @@ export default class ReviewQueue extends View {
         );
     };
     const histRow = (h, i) => {
-      if (h.kind === "approve" || h.kind === "request") return actionRow(h, i);
+      if (h.kind === "approve" || h.kind === "request" || h.kind === "merge") return actionRow(h, i);
       const [stText, stColor] = statusOf(h);
       return v_flex()
         .when(i > 0, (el) => el.child(div().h(1).mx(12).bg(t.input).opacity(0.6)))
@@ -738,6 +776,10 @@ export default class ReviewQueue extends View {
           })
           .when(r.mine === true && !r.done && r.resolved && r.unresolved > 0, (el) => el.child(button("rq-fix", jobActive("fix", ["setup", "running", "blocked"]) ? "Fixing…" : "Fix", t.raised, t.foreground, () => this.openReviewForm(r, "fix"), t.input, jobActive("fix", ["setup", "running", "blocked"]))))
           .when(r.reviewable === true, (el) => el.child(button("rq-start", "Review", t.raised, t.foreground, () => this.openReviewForm(r), t.input, jobActive("review", ["setup"]))))
+          .when(r.mine === true && !r.done && r.resolved && r.status === "approved", (el) => {
+            const merging = Boolean(mergingMap.get(r.key));
+            return el.child(button("rq-merge", merging ? "Merging…" : "Merge", t.solid, t.solid_foreground, () => this.askMerge(r), undefined, merging, "mods/review-queue/git-merge.svg"));
+          })
           .when(canApprove, (el) => el.child(button("rq-approve", approved ? "Approved" : approving ? "Approving…" : "Approve", t.solid, t.solid_foreground, () => this.askApprove(r), undefined, approved || approving))),
       );
   }
@@ -766,6 +808,41 @@ export default class ReviewQueue extends View {
         h_flex().justify_end().gap(8).text_size(12).flex_none()
           .child(button("no", "Cancel", t.raised, t.foreground, () => closeOverlay(props().overlay), t.input))
           .child(button("yes", this.sent ? "Approving…" : "Approve", t.solid, t.solid_foreground, confirm, undefined, this.sent === true || emptyMsg)),
+      );
+  }
+
+  merge() {
+    if (this.sent) return;
+    this.sent = true;
+    const p = props();
+    const d = p.mergeDialog;
+    mergingMap.set(d.key, true);
+    mergeQueue.add({ id: d.key, key: d.key, repo: d.repo, label: d.label, at: Date.now() });
+    closeOverlay(p.overlay);
+  }
+
+  renderMergeDialog(cx, p) {
+    const t = theme();
+    const d = p.mergeDialog;
+    const go = () => this.merge();
+    const checksNote = d.checks === "pass" ? "" : d.checks === "fail" ? " Checks are failing, so GitHub may refuse." : " Checks have not all passed, so GitHub may refuse or queue it.";
+    return v_flex().id("rq-merge").track_focus(this.handle)
+      .on_key_down((e, cx) => {
+        if (e.key === "enter") go();
+        else if (e.key === "escape") closeOverlay(p.overlay);
+        else return;
+        cx.stop_propagation();
+      })
+      .size_full().min_h(0).p(18).gap(10).rounded(8).bg(t.popover).text_size(13)
+      .child(h_flex().items_center().child(div().flex_1().text_size(15).font_semibold().text_color(t.foreground).child("Merge this pull request?")).child(div().text_size(11).text_color(t.dim).child("Esc")))
+      .child(div().text_color(t.accent).child(`${d.repo}${d.label.startsWith("#") ? d.label : ` ${d.label}`}`))
+      .child(div().text_color(t.foreground).child(d.title))
+      .child(div().text_color(t.muted).text_size(12).child(`This merges the PR on GitHub, using the repository's merge method (or adds it to the merge queue).${checksNote}`))
+      .child(div().flex_1().min_h(0))
+      .child(
+        h_flex().justify_end().gap(8).text_size(12).flex_none()
+          .child(btn("rq-merge-no", "Cancel", t.raised, t.foreground, () => closeOverlay(p.overlay), t.input))
+          .child(btn("rq-merge-yes", this.sent ? "Merging…" : "Merge", t.solid, t.solid_foreground, go, undefined, this.sent === true)),
       );
   }
 

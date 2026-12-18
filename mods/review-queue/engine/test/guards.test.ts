@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { acknowledgeOnSlack, approvePr, postOnSlack, replyOnSlack } from '../actions.ts'
+import { acknowledgeOnSlack, approvePr, mergePr, postOnSlack, replyOnSlack } from '../actions.ts'
 import { checkSlackTarget } from '../claude.ts'
 import { slackLink } from '../engine.ts'
 import { sortRows, rel, type Row } from '../format.ts'
@@ -9,6 +9,11 @@ test('approve refuses anything that is not a plain owner/repo and number', async
   await assert.rejects(approvePr('acme; rm -rf', 'app', 1), /bad PR reference/)
   await assert.rejects(approvePr('acme', 'app', 1.5), /bad PR reference/)
   await assert.rejects(approvePr('acme', '../app', 1), /bad PR reference/)
+})
+
+test('merge refuses anything that is not a plain owner/repo and number', async () => {
+  await assert.rejects(mergePr('acme; rm -rf', 'app', 1), /bad PR reference/)
+  await assert.rejects(mergePr('acme', 'app', 1.5), /bad PR reference/)
 })
 
 test('Slack actions refuse bad channels and timestamps before doing anything', async () => {

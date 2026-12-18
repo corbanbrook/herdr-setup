@@ -28,6 +28,7 @@ A sidebar list of the pull requests people have asked you to review, plus your o
 - **Team tab:** PRs people asked you to review in your Slack channels, with author, age, check status and how many review threads are resolved.
 - **Me tab:** your own open and recently merged PRs.
 - **Statuses** follow GitHub's colors (open green, draft grey, merged purple, closed red). Approved and failing checks show as extra markers on an open PR. Author photos are fetched from GitHub and cached under the data directory.
+- **Merge:** on your own approved PR the details dialog shows a Merge button. It asks for confirmation, then merges with the repo's allowed method (squash, merge or rebase) and refetches just that PR.
 - **Filter:** the filter button toggles merged and draft PRs. The sidebar shows merged PRs from the last 24 hours; the expanded view uses `mergedWithinDays`.
 - **Details dialog:** click any PR for its facts, a link to GitHub, and a **History** of every AI review, fix, approval and review request you've run on it.
 - **Review:** starts an AI reviewer on the PR. It reviews the code, then posts one GitHub review with inline, resolvable comments (no nitpicks). When that review appears, the mod replies in the Slack thread of the original request with "Added review comments: <link>".

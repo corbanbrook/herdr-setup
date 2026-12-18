@@ -1,5 +1,5 @@
 import { exec, notify, shared } from "herdr";
-import { cfg, bin, reviewsMap, entriesOf, setEntries, actionsOf, setActions, patchAction, firstLine, approvedMap, approvingMap, requestedMap, outbox, approveQueue, cliJson, runQueue } from "./store.js";
+import { cfg, bin, reviewsMap, entriesOf, setEntries, actionsOf, setActions, patchAction, firstLine, approvedMap, approvingMap, requestedMap, outbox, approveQueue, mergingMap, mergeQueue, cliJson, runQueue } from "./store.js";
 
 const errText = (e) => firstLine(e?.message ?? e);
 
@@ -23,7 +23,7 @@ export function runOutbox() {
   });
 }
 
-export function runApprovals() {
+export function runApprovals(after) {
   runQueue(approveQueue, (j, drop) => {
     const aid = j.at ?? Date.now();
     setActions(j.key, [...actionsOf(j.key), { id: aid, kind: "approve", at: aid, state: "running" }]);
@@ -31,6 +31,7 @@ export function runApprovals() {
       patchAction(j.key, aid, { state, note: body });
       approvingMap.remove(j.key);
       drop();
+      if (state !== "failed") after?.(j.key);
       notify({ title, body, level: state === "done" ? "success" : "error", timeout: 12000 });
     };
     cliJson(["approve", j.key, ...(j.text ? [j.text] : [])], 300_000)
@@ -41,6 +42,23 @@ export function runApprovals() {
         finish("Approved", `${j.repo} ${j.label}`, "done");
       })
       .catch((e) => finish("Approval failed", errText(e), "failed"));
+  });
+}
+
+export function runMerges(after) {
+  runQueue(mergeQueue, (j, drop) => {
+    const aid = j.at ?? Date.now();
+    setActions(j.key, [...actionsOf(j.key), { id: aid, kind: "merge", at: aid, state: "running" }]);
+    const finish = (title, body, state) => {
+      patchAction(j.key, aid, { state, note: body });
+      mergingMap.remove(j.key);
+      drop();
+      after?.(j.key);
+      notify({ title, body, level: state === "done" ? "success" : "error", timeout: 12000 });
+    };
+    cliJson(["merge", j.key], 300_000)
+      .then((out) => (out.merged ? finish("Merged", `${j.repo} ${j.label}${out.note ? ` · ${out.note}` : ""}`, "done") : finish("Merge failed", out.error ?? "unknown error", "failed")))
+      .catch((e) => finish("Merge failed", errText(e), "failed"));
   });
 }
 

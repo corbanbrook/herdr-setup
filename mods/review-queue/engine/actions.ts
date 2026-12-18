@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { config } from './config.ts'
 import { DRY, SAFE_NAME, askClaudeOk, checkSlackTarget, pause, slackTools } from './claude.ts'
+import { viewer } from './github.ts'
 
 const run = promisify(execFile)
 
@@ -18,6 +19,40 @@ export async function approvePr(owner: string, repo: string, number: number): Pr
   } catch (e) {
     const err = e as { stderr?: string; message?: string }
     throw new Error((err.stderr || err.message || 'gh failed').trim().split('\n')[0])
+  }
+}
+
+export async function mergePr(owner: string, repo: string, number: number): Promise<string> {
+  if (!SAFE_NAME.test(owner) || !SAFE_NAME.test(repo) || !Number.isInteger(number)) throw new Error('bad PR reference')
+  if (DRY) {
+    await pause(800)
+    return 'merged (dry run)'
+  }
+  const gh = config.ghPath || 'gh'
+  const target = ['--repo', `${owner}/${repo}`]
+  const fail = (e: unknown): never => {
+    const err = e as { stderr?: string; message?: string }
+    throw new Error((err.stderr || err.message || 'gh failed').trim().split('\n')[0])
+  }
+  let pr: { author?: { login?: string }; state?: string; isDraft?: boolean; reviewDecision?: string }
+  let methods: { squashMergeAllowed?: boolean; mergeCommitAllowed?: boolean; rebaseMergeAllowed?: boolean }
+  try {
+    pr = JSON.parse((await run(gh, ['pr', 'view', String(number), ...target, '--json', 'author,state,isDraft,reviewDecision'], { timeout: 60_000 })).stdout)
+    methods = JSON.parse((await run(gh, ['repo', 'view', `${owner}/${repo}`, '--json', 'squashMergeAllowed,mergeCommitAllowed,rebaseMergeAllowed'], { timeout: 60_000 })).stdout)
+  } catch (e) {
+    return fail(e)
+  }
+  const me = (await viewer()).login
+  if (!me || pr.author?.login !== me) throw new Error('only your own pull requests can be merged here')
+  if (pr.state !== 'OPEN' || pr.isDraft) throw new Error('the pull request is not open')
+  if (pr.reviewDecision !== 'APPROVED') throw new Error('the pull request is not approved')
+  const method = methods.squashMergeAllowed ? '--squash' : methods.mergeCommitAllowed ? '--merge' : methods.rebaseMergeAllowed ? '--rebase' : ''
+  if (!method) throw new Error('the repository allows no merge method')
+  try {
+    const { stdout, stderr } = await run(gh, ['pr', 'merge', String(number), ...target, method], { timeout: 120_000 })
+    return (stdout || stderr).trim().split('\n')[0] || 'merged'
+  } catch (e) {
+    return fail(e)
   }
 }
 

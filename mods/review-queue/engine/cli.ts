@@ -4,8 +4,9 @@ import { renameSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { approveRow, loadMe, refreshMine, refreshStatuses, scan, scanIsStale, snapshot, state, store } from './engine.ts'
-import { postOnSlack, replyOnSlack } from './actions.ts'
+import { mergePr, postOnSlack, replyOnSlack } from './actions.ts'
 import { config } from './config.ts'
+import { fetchStatuses } from './github.ts'
 import { keyOf } from './types.ts'
 
 const [cmd, arg, ...flags] = process.argv.slice(2)
@@ -67,6 +68,32 @@ async function reply(key: string, url: string): Promise<void> {
   process.stdout.write(`${JSON.stringify({ slack: true })}\n`)
 }
 
+async function merge(key: string): Promise<void> {
+  const m = /^([\w.-]+)\/([\w.-]+)#(\d+)$/.exec(key)
+  const out = (o: object, code = 0): never => {
+    process.stdout.write(`${JSON.stringify(o)}\n`)
+    process.exit(code)
+  }
+  if (!m) return out({ merged: false, error: 'bad PR reference' }, 1)
+  try {
+    out({ merged: true, note: await mergePr(m[1], m[2], Number(m[3])) })
+  } catch (e) {
+    out({ merged: false, error: e instanceof Error ? e.message.split('\n')[0] : String(e) }, 1)
+  }
+}
+
+async function pr(key: string): Promise<void> {
+  const m = /^([\w.-]+)\/([\w.-]+)#(\d+)$/.exec(key)
+  const out = (o: object, code = 0): never => {
+    process.stdout.write(`${JSON.stringify(o)}\n`)
+    process.exit(code)
+  }
+  if (!m) return out({ ok: false, error: 'bad PR reference' }, 1)
+  const info = (await fetchStatuses([{ owner: m[1], repo: m[2], number: Number(m[3]) }])).get(key)
+  if (!info) return out({ ok: false, error: 'could not read the pull request' }, 1)
+  out({ ok: true, row: { ...info, done: info.status === 'merged' || info.status === 'closed', mergedAt: info.mergedAt ?? '' } })
+}
+
 async function request(key: string, title: string, url: string, custom = ''): Promise<void> {
   const fail = (error: string): never => {
     process.stdout.write(`${JSON.stringify({ slack: false, error })}\n`)
@@ -90,6 +117,8 @@ async function request(key: string, title: string, url: string, custom = ''): Pr
 }
 
 if (cmd === 'refresh') await refresh(arg === '--slack' || flags.includes('--slack'), arg === '--no-scan' || flags.includes('--no-scan'))
+else if (cmd === 'pr' && arg) await pr(arg)
+else if (cmd === 'merge' && arg) await merge(arg)
 else if (cmd === 'approve' && arg) await approve(arg, flags[0])
 else if (cmd === 'reply' && arg && flags[0]) await reply(arg, flags[0])
 else if (cmd === 'request' && arg && flags[0] && flags[1]) await request(arg, flags[0], flags[1], flags[2])

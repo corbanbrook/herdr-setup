@@ -88,6 +88,8 @@ export const approvingMap = sharedMap("rq.approving");
 export const requestedMap = sharedMap("rq.requested");
 export const outbox = sharedList("rq.outbox");
 export const approveQueue = sharedList("rq.approveQueue");
+export const mergingMap = sharedMap("rq.merging");
+export const mergeQueue = sharedList("rq.mergeQueue");
 
 export async function cliJson(args, timeout = 240_000) {
   const r = await exec("node", ["--no-warnings", CLI, ...args], { cwd: PROJECT, timeout });
@@ -108,3 +110,10 @@ export function runQueue(list, handler) {
     handler(j, () => list.remove(j.id));
   }
 }
+
+export const patchRow = (key, fields) => {
+  const snap = snapNow();
+  if (!snap) return;
+  const apply = (list) => list.map((r) => (r.key === key ? { ...r, ...fields } : r));
+  setShared("rq.snap", { ...snap, others: apply(snap.others), mine: apply(snap.mine) });
+};
