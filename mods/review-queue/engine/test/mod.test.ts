@@ -29,7 +29,7 @@ test('thread counts report resolved over total', () => {
 })
 
 test('initials and ages', () => {
-  assert.equal(initials('Corban Riley'), 'CR')
+  assert.equal(initials('Ada Lovelace'), 'AL')
   assert.equal(initials(''), '?')
   assert.equal(rel(90), '2m')
 })

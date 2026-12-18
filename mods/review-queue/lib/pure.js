@@ -1,4 +1,4 @@
-export const COLOR = { bad: "#ff5f5f", good: "#6fcf8f", warn: "#d9b36c" };
+export const COLOR = { bad: "#ff5f5f", good: "#6fcf8f", open: "#5fd75f", warn: "#d9b36c" };
 
 export function mergeSnap(old, neu) {
   if (!old) return neu;

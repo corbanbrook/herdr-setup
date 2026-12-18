@@ -1,3 +1,4 @@
+import { ensureAvatars } from './avatars.ts'
 import { logError } from './log.ts'
 import { renameSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
@@ -21,6 +22,8 @@ async function refresh(forceSlack: boolean, noScan: boolean): Promise<void> {
   const results = await Promise.allSettled(tasks)
   const failed = results.find((r): r is PromiseRejectedResult => r.status === 'rejected')
   if (failed && !store.error) store.error = failed.reason instanceof Error ? failed.reason.message.split('\n')[0] : String(failed.reason)
+  const first = snapshot()
+  await ensureAvatars([...first.others, ...first.mine].map((r) => r.authorLogin))
   const out = `${JSON.stringify(snapshot())}\n`
   try {
     const file = join(process.env.REVIEW_QUEUE_DATA ?? join(homedir(), '.config', 'herdr-app', 'data', 'review-queue'), 'snapshot.json')
@@ -32,13 +35,18 @@ async function refresh(forceSlack: boolean, noScan: boolean): Promise<void> {
   process.stdout.write(out)
 }
 
-async function approve(key: string): Promise<void> {
+async function approve(key: string, custom = ''): Promise<void> {
   const req = Object.values(state.requests).find((r) => keyOf(r) === key)
   if (!req) {
     process.stdout.write(`${JSON.stringify({ github: false, slack: false, error: `${key} is not a tracked review request` })}\n`)
     process.exit(1)
   }
-  const result = await approveRow({ req })
+  const message = custom.replace(/\s+/g, ' ').trim()
+  if (custom && (!message || message.length > 2000)) {
+    process.stdout.write(`${JSON.stringify({ github: false, slack: false, error: 'the message must be 1-2000 characters' })}\n`)
+    process.exit(1)
+  }
+  const result = await approveRow({ req }, undefined, message || undefined)
   process.stdout.write(`${JSON.stringify(result)}\n`)
   process.exit(result.github ? 0 : 1)
 }
@@ -59,7 +67,7 @@ async function reply(key: string, url: string): Promise<void> {
   process.stdout.write(`${JSON.stringify({ slack: true })}\n`)
 }
 
-async function request(key: string, title: string, url: string): Promise<void> {
+async function request(key: string, title: string, url: string, custom = ''): Promise<void> {
   const fail = (error: string): never => {
     process.stdout.write(`${JSON.stringify({ slack: false, error })}\n`)
     process.exit(1)
@@ -72,7 +80,9 @@ async function request(key: string, title: string, url: string): Promise<void> {
   if (!clean) return fail('the PR has no title')
   let url2 = ''
   try {
-    url2 = await postOnSlack(config.requestChannel, config.requestMessage.replaceAll('{title}', clean).replaceAll('{url}', url))
+    const text = custom.replace(/\s+/g, ' ').trim()
+    if (custom && (!text.includes(url) || text.length > 2000)) return fail('the message must include the PR link and be under 2000 characters')
+    url2 = await postOnSlack(config.requestChannel, text || config.requestMessage.replaceAll('{title}', clean).replaceAll('{url}', url))
   } catch (e) {
     return fail(e instanceof Error ? e.message.split('\n')[0] : String(e))
   }
@@ -80,9 +90,9 @@ async function request(key: string, title: string, url: string): Promise<void> {
 }
 
 if (cmd === 'refresh') await refresh(arg === '--slack' || flags.includes('--slack'), arg === '--no-scan' || flags.includes('--no-scan'))
-else if (cmd === 'approve' && arg) await approve(arg)
+else if (cmd === 'approve' && arg) await approve(arg, flags[0])
 else if (cmd === 'reply' && arg && flags[0]) await reply(arg, flags[0])
-else if (cmd === 'request' && arg && flags[0] && flags[1]) await request(arg, flags[0], flags[1])
+else if (cmd === 'request' && arg && flags[0] && flags[1]) await request(arg, flags[0], flags[1], flags[2])
 else {
   console.error('usage: cli.ts refresh [--slack] | approve <owner/repo#number> | reply <owner/repo#number> <review-url>')
   process.exit(2)

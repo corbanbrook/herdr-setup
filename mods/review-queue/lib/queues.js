@@ -11,7 +11,7 @@ export function runOutbox() {
       patchAction(j.key, aid, { state: "failed", note: error });
       notify({ title: `Couldn't request review: ${j.label}`, body: error, level: "error", timeout: 12000 });
     };
-    cliJson(["request", j.key, j.title, j.url])
+    cliJson(["request", j.key, j.title, j.url, ...(j.text ? [j.text] : [])])
       .then((out) => {
         if (!out.slack) return fail(out.error ?? "unknown error");
         patchAction(j.key, aid, { state: "done", url: out.url || "", note: `#${out.channel}` });
@@ -33,7 +33,7 @@ export function runApprovals() {
       drop();
       notify({ title, body, level: state === "done" ? "success" : "error", timeout: 12000 });
     };
-    cliJson(["approve", j.key], 300_000)
+    cliJson(["approve", j.key, ...(j.text ? [j.text] : [])], 300_000)
       .then((out) => {
         if (!out.github) return finish("Approval failed", out.error ?? "unknown error", "failed");
         approvedMap.set(j.key, true);

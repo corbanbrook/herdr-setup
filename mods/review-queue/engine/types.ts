@@ -22,6 +22,13 @@ export interface PrInfo {
   checks: Checks
   unresolved: number
   threads: number
+  changedFiles: number
+  additions: number
+  deletions: number
+  baseRef: string
+  headRef: string
+  createdAt: string
+  commitCount: number
   updatedAt: string
   mergedAt?: string
 }

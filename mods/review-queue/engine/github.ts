@@ -10,6 +10,13 @@ interface PrNode {
   number: number
   title: string
   url: string
+  changedFiles: number
+  additions?: number
+  deletions?: number
+  baseRefName?: string
+  headRefName?: string
+  createdAt?: string
+  commitCount?: { totalCount: number }
   isDraft: boolean
   state: 'OPEN' | 'CLOSED' | 'MERGED'
   isInMergeQueue: boolean
@@ -21,7 +28,7 @@ interface PrNode {
   reviewThreads: { nodes: { isResolved: boolean }[] }
 }
 
-const FIELDS = `number title url isDraft state isInMergeQueue updatedAt mergedAt reviewDecision
+const FIELDS = `number title url changedFiles additions deletions baseRefName headRefName createdAt commitCount: commits { totalCount } isDraft state isInMergeQueue updatedAt mergedAt reviewDecision
   author { login ... on User { name } }
   commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
   reviewThreads(first: 100) { nodes { isResolved } }`
@@ -88,6 +95,13 @@ export async function fetchStatuses(
           checks,
           unresolved: node.reviewThreads.nodes.filter((t) => !t.isResolved).length,
           threads: node.reviewThreads.nodes.length,
+          changedFiles: node.changedFiles ?? 0,
+          additions: node.additions ?? 0,
+          deletions: node.deletions ?? 0,
+          baseRef: node.baseRefName ?? '',
+          headRef: node.headRefName ?? '',
+          createdAt: node.createdAt ?? '',
+          commitCount: node.commitCount?.totalCount ?? 0,
           updatedAt: node.updatedAt,
           mergedAt: node.mergedAt ?? undefined,
         })

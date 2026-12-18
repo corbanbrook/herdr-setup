@@ -12,7 +12,7 @@ import { HARNESSES, allModels, modelById, formKey, formDefault, formState } from
 import { reviewList, reviewState } from "./lib/review-state.js";
 import { sweepWorktrees, runPendingJobs } from "./lib/jobs.js";
 import { runOutbox, runApprovals, pollReviewLinks, findPostedReview } from "./lib/queues.js";
-import { BADGE, CHECK, COLOR, ageOf, agoOf, avatarOf, btn, copyText, openUrl, rel, reviewIcon, threadsOf } from "./lib/widgets.js";
+import { BADGE, CHECK, COLOR, EXTRA, extraChip, statusBadge, ageOf, agoOf, avatarOf, btn, copyText, openUrl, rel, reviewIcon, threadsOf } from "./lib/widgets.js";
 
 export default class ReviewQueue extends View {
   init(_props, cx) {
@@ -36,6 +36,14 @@ export default class ReviewQueue extends View {
       cx.timer.every(3000, (cx) => cx.notify());
       cx.timer.every(5000, () => findPostedReview(props().detail));
       findPostedReview(props().detail);
+    }
+    if (props()?.requestDialog || props()?.dialog) {
+      const d = props().requestDialog ?? props().dialog;
+      this.ta = TextareaState.new({ placeholder: "Message", rows: props().dialog ? 3 : 4 });
+      this.ta.set_value(d.text);
+      this.sent = false;
+      this.ta.focus();
+      return;
     }
     if (props()?.dialog || props()?.requestDialog || props()?.detail || props()?.filterMenu) {
       this.handle.focus();
@@ -116,8 +124,8 @@ export default class ReviewQueue extends View {
       mod: "review-queue",
       kind: "dialog",
       width: 480,
-      height: 380,
-      props: { dialog: { key: row.key, label: row.label, repo: `${row.owner}/${row.repo}`, title: row.title, author: row.author, emoji: this.snap?.approveEmoji ?? "github-approve" } },
+      height: 430,
+      props: { dialog: { key: row.key, label: row.label, repo: `${row.owner}/${row.repo}`, title: row.title, author: row.author, emoji: this.snap?.approveEmoji ?? "github-approve", text: String(cfg().approveReplyText ?? "Approved #{number}").replaceAll("{number}", String(row.number)) } },
     });
   }
 
@@ -140,11 +148,13 @@ export default class ReviewQueue extends View {
     const error = shared("rq.error");
     const approved = approvedMap.all();
     const showMerged = shared("rq.showMerged") !== false;
+    const showDrafts = shared("rq.showDrafts") !== false;
     const others = (snap ? snap.others : []).map((r) => (approved[r.key] && r.status === "ready" ? { ...r, status: "approved" } : r));
-    const team = others.filter((r) => showMerged || !r.done);
-    const my = (snap ? snap.mine : []).filter((r) => showMerged || r.status !== "merged");
+    const keep = (r) => (showMerged || r.status !== "merged") && (showDrafts || r.status !== "draft");
+    const team = others.filter((r) => (showMerged || !r.done) && keep(r));
+    const my = (snap ? snap.mine : []).filter(keep);
     const list = mine ? my : team;
-    const W = { status: 92, checks: 96, threads: 72, ai: 170, opened: 60, updated: 68 };
+    const W = { status: 170, checks: 96, threads: 72, ai: 170, opened: 60, updated: 68 };
     const colText = (w, text, color) => div().w(w).flex_none().truncate().text_size(12).text_color(color).child(text);
     const dot = (c) => div().size(7).flex_none().rounded(4).bg(c);
     const CHECK_TEXT = { pass: "Passing", running: "Running", fail: "Failing", none: "No checks" };
@@ -155,11 +165,11 @@ export default class ReviewQueue extends View {
       const th = threadsOf(r);
       const rv = reviewState(r.key);
       const hist = entriesOf(r.key);
-      return h_flex().id(`fr-${r.key}`).h(60).pr(12).gap(12).items_center().rounded(8).flex_none().cursor_pointer().opacity(r.done ? 0.6 : 1)
+      return h_flex().id(`fr-${r.key}`).h(60).pl(8).pr(12).gap(12).items_center().rounded(8).flex_none().cursor_pointer()
         .hover((s) => s.bg(t.hover))
         .on_click(() => this.openDetail(r, mine))
         .child(div().w(3).h(34).flex_none().rounded(2).bg(b.color))
-        .child(avatarOf(r.author, 32))
+        .child(avatarOf(r.author, 32, r.avatar))
         .child(
           v_flex().flex_1().min_w(0).gap(3)
             .child(div().truncate().text_size(13).text_color(t.foreground).child(r.resolved ? r.title : "PR details unavailable"))
@@ -174,7 +184,7 @@ export default class ReviewQueue extends View {
         )
         .child(
           div().w(W.status).flex_none().flex().items_center()
-            .child(h_flex().h(20).px(8).items_center().rounded(10).border_1().border_color(b.color).text_size(11).text_color(b.color).child(b.label)),
+            .child(h_flex().items_center().gap(6).child(statusBadge(r.status, "sm")).when(Boolean(EXTRA[r.status]), (el) => el.child(extraChip(r.status, "sm")))),
         )
         .child(h_flex().w(W.checks).flex_none().items_center().gap(7).child(dot(c.color)).child(div().truncate().text_size(12).text_color(t.muted).child(CHECK_TEXT[r.checks] ?? "No checks")))
         .child(
@@ -194,15 +204,15 @@ export default class ReviewQueue extends View {
         .child(colText(W.updated, r.updatedAt ? agoOf(r.updatedAt) : "–", t.muted));
     };
 
-    const header = h_flex().h(24).pr(12).gap(12).items_center().flex_none().text_size(10.5).font_semibold().text_color(t.dim)
+    const header = h_flex().h(24).pr(12).gap(12).items_center().flex_none().text_size(11.5).font_semibold().text_color(t.dim)
       .child(div().w(59).flex_none())
-      .child(div().flex_1().min_w(0).child("PULL REQUEST"))
-      .child(div().w(W.status).flex_none().child("STATUS"))
-      .child(div().w(W.checks).flex_none().child("CHECKS"))
-      .child(div().w(W.threads).flex_none().child("THREADS"))
-      .child(div().w(W.ai).flex_none().child("AI REVIEW"))
-      .child(div().w(W.opened).flex_none().child(mine ? "OPENED" : "ASKED"))
-      .child(div().w(W.updated).flex_none().child("UPDATED"));
+      .child(div().flex_1().min_w(0).child("Pull request"))
+      .child(div().w(W.status).flex_none().child("Status"))
+      .child(div().w(W.checks).flex_none().child("Checks"))
+      .child(div().w(W.threads).flex_none().child("Threads"))
+      .child(div().w(W.ai).flex_none().child("AI review"))
+      .child(div().w(W.opened).flex_none().child(mine ? "Opened" : "Asked"))
+      .child(div().w(W.updated).flex_none().child("Updated"));
 
     const ftab = (i, name, n) =>
       h_flex().id(`fv-tab-${i}`).h(28).px(11).gap(6).items_center().rounded(7).cursor_pointer().text_size(12.5)
@@ -214,53 +224,51 @@ export default class ReviewQueue extends View {
         .child(div().text_size(11.5).text_color(t.dim).child(String(n)));
 
     const fTrigger = h_flex().id("fv-filter").track_focus(this.fvFocus).size(28).flex_none().items_center().justify_center().rounded(7).relative().cursor_pointer()
-      .text_color(showMerged ? t.dim : t.foreground).hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip("Filter")
+      .text_color(showMerged && showDrafts ? t.dim : t.foreground).hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip("Filter")
       .on_click((_e, cx) => { this.menuOpen = !this.menuOpen; cx.notify(); })
       .child(svg("mods/review-queue/filter.svg").size(15).flex_none())
-      .when(!showMerged, (el) => el.child(div().absolute().top(4).right(4).size(6).rounded(3).bg(t.accent)));
+      .when(!showMerged || !showDrafts, (el) => el.child(div().absolute().top(4).right(4).size(6).rounded(3).bg(t.accent)));
     const fMenu = v_flex().id("fv-filter-menu").w(190).p(5).rounded(8).border_1().border_color(t.input).bg(t.popover).text_size(12.8)
       .child(div().px(8).pt(4).pb(6).text_size(11).text_color(t.dim).child("Show"))
-      .child(
-        h_flex().id("fv-filter-merged").h(31).px(8).gap(9).rounded(7).items_center().text_color(t.foreground).cursor_pointer()
-          .hover((el) => el.bg(t.hover))
-          .on_click(() => setShared("rq.showMerged", !showMerged))
-          .child(div().flex_1().child("Merged"))
-          .when(showMerged, (el) => el.child(svg("mods/workspace-chrome/check.svg").size(14).flex_none().text_color(t.foreground))),
-      );
+      .child(this.filterToggle("fv-filter-merged", "Merged", "rq.showMerged"))
+      .child(this.filterToggle("fv-filter-drafts", "Drafts", "rq.showDrafts"));
     const filter = Select.new("fv-filter-select").accessibility_label("Filter").track_focus(this.fvFocus).open(this.menuOpen)
       .on_open_change((open, cx) => { this.menuOpen = open; cx.notify(); })
       .child(Popup.new("fv-filter-pop", fTrigger).anchor("bottom_right").when(this.menuOpen, (el) => el.content(fMenu)));
 
     const stamp = snap ? `Updated ${rel((Date.now() - Date.parse(snap.generatedAt)) / 1000)} ago` : "";
-    return v_flex().id("review-queue").size_full().min_h(0).p(16).gap(12).rounded(8).bg(t.popover).text_size(13)
+    return v_flex().id("review-queue").size_full().min_h(0).rounded(8).overflow_hidden().bg(t.popover).text_size(13)
       .child(
-        h_flex().items_center().gap(10)
-          .child(div().text_size(16).font_semibold().text_color(t.foreground).child("Reviews"))
-          .child(div().flex_1())
-          .when(loading, (el) =>
-            el.child(h_flex().items_center().gap(6).text_size(12).text_color(t.dim)
-              .child(svg("mods/workspace-chrome/spinner.svg").size(12).flex_none().text_color(t.dim).spin(900)).child("Updating…")))
-          .when(!loading && Boolean(stamp), (el) => el.child(div().text_size(12).text_color(t.dim).child(stamp)))
-          .child(
-            h_flex().id("fv-refresh").h(28).px(11).items_center().rounded(7).border_1().border_color(t.input).text_size(12)
-              .text_color(t.foreground).cursor_pointer().hover((s) => s.bg(t.hover))
-              .on_click((_e, cx) => this.refresh(cx, true)).child("Refresh"),
-          )
-          .child(div().text_size(11).text_color(t.dim).child("Esc")),
+        v_flex().flex_none().p(16).pb(12).gap(12)
+        .child(
+          h_flex().items_center().gap(10)
+            .child(div().text_size(16).font_semibold().text_color(t.foreground).child("Reviews"))
+            .child(div().flex_1())
+            .when(loading, (el) =>
+              el.child(h_flex().items_center().gap(6).text_size(12).text_color(t.dim)
+                .child(svg("mods/workspace-chrome/spinner.svg").size(12).flex_none().text_color(t.dim).spin(900)).child("Updating…")))
+            .when(!loading && Boolean(stamp), (el) => el.child(div().text_size(12).text_color(t.dim).child(stamp)))
+            .child(
+              h_flex().id("fv-refresh").h(28).px(11).items_center().rounded(7).border_1().border_color(t.input).text_size(12)
+                .text_color(t.foreground).cursor_pointer().hover((s) => s.bg(t.hover))
+                .on_click((_e, cx) => this.refresh(cx, true)).child("Refresh"),
+            )
+            .child(div().text_size(11).text_color(t.dim).child("Esc")),
+        )
+        .child(
+          h_flex().gap(4).items_center()
+            .child(ftab(0, "Team", team.length))
+            .child(ftab(1, "Me", my.length))
+            .child(div().flex_1())
+            .child(filter),
+        )
+        .when(Boolean(error), (el) => el.child(div().text_size(12).text_color(COLOR.bad).child(`Problem: ${error}`)))
       )
       .child(
-        h_flex().gap(4).items_center()
-          .child(ftab(0, "Team", team.length))
-          .child(ftab(1, "Me", my.length))
-          .child(div().flex_1())
-          .child(filter),
-      )
-      .when(Boolean(error), (el) => el.child(div().text_size(12).text_color(COLOR.bad).child(`Problem: ${error}`)))
-      .child(
-        v_flex().flex_1().min_h(0).gap(2)
-          .child(header)
+        v_flex().flex_1().min_h(0).bg("#00000059")
+          .child(v_flex().flex_none().px(16).pt(10).child(header))
           .child(
-            v_flex().id("fv-list").flex_1().min_h(0).overflow_y_scrollbar().gap(2)
+            v_flex().id("fv-list").flex_1().min_h(0).overflow_y_scrollbar().gap(2).px(16).pt(4).pb(8)
               .when(list.length === 0, (el) =>
                 el.child(div().p(10).text_size(12.5).text_color(t.dim).child(
                   !snap ? "Loading…" : mine ? "No open or recently merged PRs." : "No review requests found.",
@@ -272,7 +280,7 @@ export default class ReviewQueue extends View {
   }
 
   openDetail(row, mine = false) {
-    openOverlay({ mod: "review-queue", kind: "dialog", width: 600, height: 580, props: { detail: { ...row, approvable: !mine && !row.done && row.resolved && row.status !== "approved", reviewable: !row.done && row.resolved, mine } } });
+    openOverlay({ mod: "review-queue", kind: "dialog", width: 680, height: 620, props: { detail: { ...row, approvable: !mine && !row.done && row.resolved && row.status !== "approved", reviewable: !row.done && row.resolved, mine } } });
   }
 
   openRequest(row) {
@@ -280,7 +288,7 @@ export default class ReviewQueue extends View {
       mod: "review-queue",
       kind: "dialog",
       width: 480,
-      height: 300,
+      height: 340,
       props: { requestDialog: { key: row.key, label: row.label, title: row.title, url: row.url, channel: cfg().requestChannel ?? "", text: requestText(row.title, row.url) } },
     });
   }
@@ -290,22 +298,22 @@ export default class ReviewQueue extends View {
     const d = p.requestDialog;
     const button = btn;
     const go = () => {
-      if (!d.channel || this.sent) return;
+      const text = this.ta.value().replace(/\s+/g, " ").trim();
+      if (!d.channel || this.sent || !text.includes(d.url)) return;
       this.sent = true;
-      outbox.add({ id: `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`, key: d.key, label: d.label, title: d.title, url: d.url, at: Date.now() });
+      outbox.add({ id: `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`, key: d.key, label: d.label, title: d.title, url: d.url, text, at: Date.now() });
       closeOverlay(p.overlay);
     };
     return v_flex().id("rq-request").track_focus(this.handle)
       .on_key_down((e, cx) => {
-        if (e.key === "enter") go();
-        else if (e.key === "escape") closeOverlay(p.overlay);
+        if (e.key === "escape") closeOverlay(p.overlay);
         else return;
         cx.stop_propagation();
       })
       .size_full().min_h(0).p(18).gap(10).rounded(8).bg(t.popover).text_size(13)
       .child(h_flex().items_center().child(div().flex_1().text_size(15).font_semibold().text_color(t.foreground).child("Request a review?")).child(div().text_size(11).text_color(t.dim).child("Esc")))
-      .child(div().text_color(t.muted).text_size(12).child(d.channel ? `This posts a new message in #${d.channel}:` : "Set slackChannels (or requestChannel) in the review-queue config first."))
-      .child(div().rounded(8).border_1().border_color(t.input).bg(t.surface).p(10).text_color(t.foreground).child(d.text))
+      .child(div().text_color(t.muted).text_size(12).child(d.channel ? `This posts a new message in #${d.channel}. Edit it if you like; keep the PR link:` : "Set slackChannels (or requestChannel) in the review-queue config first."))
+      .child(div().rounded(8).border_1().border_color(t.input).bg(t.surface).p(8).child(Textarea.new(this.ta)))
       .child(div().flex_1().min_h(0))
       .child(
         h_flex().justify_end().gap(8).text_size(12).flex_none()
@@ -330,23 +338,30 @@ export default class ReviewQueue extends View {
     const approved = approvedMap.all();
     const adjust = (r) => (approved[r.key] && r.status === "ready" ? { ...r, status: "approved" } : r);
     const showMerged = shared("rq.showMerged") !== false;
-    const team = (snap ? snap.others : []).filter((r) => !r.done && r.openedAt >= cutoff).map(adjust);
-    const my = (snap ? snap.mine : []).filter((r) => r.status !== "merged" || (showMerged && Date.parse(r.mergedAt) >= Date.now() - 86_400_000));
+    const mergedSince = Date.now() - 86_400_000;
+    const recentlyMerged = (r) => showMerged && r.status === "merged" && Date.parse(r.mergedAt) >= mergedSince;
+    const showDrafts = shared("rq.showDrafts") !== false;
+    const team = (snap ? snap.others : []).filter((r) => ((!r.done && r.openedAt >= cutoff) || recentlyMerged(r)) && (showDrafts || r.status !== "draft")).map(adjust);
+    const my = (snap ? snap.mine : []).filter((r) => (r.status !== "merged" || recentlyMerged(r)) && (showDrafts || r.status !== "draft"));
     const list = mine ? my : team;
     const row = (r) => {
       const b = BADGE[r.status] ?? BADGE.unknown;
-      return h_flex().id(`cw-${r.key}`).h(50).pr(8).gap(9).items_center().rounded(8).flex_none().cursor_pointer().opacity(r.done ? 0.6 : 1)
+      return h_flex().id(`cw-${r.key}`).h(50).pl(6).pr(8).gap(9).items_center().rounded(8).flex_none().cursor_pointer()
         .hover((s) => s.bg(t.hover))
-        .tooltip(`${r.label} · ${r.author} · ${b.label}${threadsOf(r).total > 0 ? ` · ${threadsOf(r).total - threadsOf(r).open}/${threadsOf(r).total} threads resolved` : ""}\n${r.title}`)
+        .tooltip(`${r.label} · ${r.author} · ${EXTRA[r.status]?.label ?? b.label}${threadsOf(r).total > 0 ? ` · ${threadsOf(r).total - threadsOf(r).open}/${threadsOf(r).total} threads resolved` : ""}\n${r.title}`)
         .on_click(() => this.openDetail(r, mine))
         .child(div().w(3).h(28).flex_none().rounded(2).bg(b.color))
-        .child(avatarOf(r.author, 26))
+        .child(avatarOf(r.author, 26, r.avatar))
         .child(
           v_flex().flex_1().min_w(0).gap(2)
             .child(
               h_flex().items_center().gap(8).min_w(0)
-                .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.foreground).child(r.resolved ? r.title : "PR details unavailable"))
-                .when(Boolean(reviewState(r.key)), (el) => el.child(reviewIcon(reviewState(r.key), t)))
+                .child(
+                  h_flex().flex_1().min_w(0).items_baseline().gap(5).text_size(12)
+                    .child(div().flex_none().text_color(t.accent).child(r.label))
+                    .child(div().flex_1().min_w(0).truncate().text_color(t.foreground).child(r.resolved ? r.title : "PR details unavailable")),
+                )
+                .when(Boolean(reviewState(r.key)), (el) => { const ic = reviewIcon(reviewState(r.key), t, 13, true); return ic ? el.child(ic) : el; })
                 .when(threadsOf(r).total > 0, (el) => {
                   const th = threadsOf(r);
                   return el.child(
@@ -358,9 +373,8 @@ export default class ReviewQueue extends View {
             )
             .child(
               h_flex().items_center().gap(5).min_w(0).text_size(11)
-                .child(div().flex_none().text_color(t.accent).child(r.label))
-                .child(div().text_color(t.dim).child("·"))
-                .child(div().min_w(0).truncate().text_color(t.dim).child(mine ? (r.status === "merged" && r.mergedAt ? `merged · ${agoOf(r.mergedAt)}` : `${b.label} · ${ageOf(r.openedAt)}`) : `${r.author.split(" ")[0]} · ${ageOf(r.openedAt)}`)),
+                .when(Boolean(EXTRA[r.status]), (el) => el.child(div().flex_none().text_color(EXTRA[r.status].color).child(EXTRA[r.status].label)).child(div().text_color(t.dim).child("·")))
+                .child(div().min_w(0).truncate().text_color(t.dim).child(r.status === "merged" && r.mergedAt ? `${mine ? "" : `${r.author.split(" ")[0]} · `}merged ${agoOf(r.mergedAt)} ago` : mine ? `${b.label} · ${ageOf(r.openedAt)}` : `${r.author.split(" ")[0]} · ${ageOf(r.openedAt)}`)),
             ),
         );
     };
@@ -386,8 +400,8 @@ export default class ReviewQueue extends View {
               .text_color(t.dim).hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip("Open full view")
               .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
               .on_click((_e, cx) => this.expand())
-              .child(svg("mods/review-queue/maximize.svg").size(15).flex_none())
-              .child("Expand"),
+              .child("Expand")
+              .child(svg("mods/review-queue/maximize.svg").size(12).flex_none()),
           ),
       )
       .child(
@@ -397,11 +411,11 @@ export default class ReviewQueue extends View {
           .child(div().flex_1())
           .child(
             h_flex().id("cw-filter").size(26).flex_none().items_center().justify_center().rounded(7).relative().cursor_pointer()
-              .text_color(showMerged ? t.dim : t.foreground).hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip("Filter")
+              .text_color(showMerged && showDrafts ? t.dim : t.foreground).hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip("Filter")
               .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-              .on_click(() => openOverlay({ mod: "review-queue", kind: "popup", width: 190, height: 92, props: { filterMenu: true } }))
+              .on_click(() => openOverlay({ mod: "review-queue", kind: "popup", width: 190, height: 123, props: { filterMenu: true } }))
               .child(svg("mods/review-queue/filter.svg").size(15).flex_none())
-              .when(!showMerged, (el) => el.child(div().absolute().top(3).right(3).size(6).rounded(3).bg(t.accent))),
+              .when(!showMerged || !showDrafts, (el) => el.child(div().absolute().top(3).right(3).size(6).rounded(3).bg(t.accent))),
           ),
       )
       .when(Boolean(shared("rq.error")), (el) => el.child(div().px(12).text_size(11).text_color(COLOR.bad).child(`Problem: ${shared("rq.error")}`)))
@@ -412,18 +426,22 @@ export default class ReviewQueue extends View {
       );
   }
 
+  filterToggle(id, label, key) {
+    const t = theme();
+    const on = shared(key) !== false;
+    return h_flex().id(id).h(31).px(8).gap(9).rounded(7).items_center().text_color(t.foreground).cursor_pointer()
+      .hover((el) => el.bg(t.hover))
+      .on_click(() => setShared(key, !on))
+      .child(div().flex_1().child(label))
+      .when(on, (el) => el.child(svg("mods/workspace-chrome/check.svg").size(14).flex_none().text_color(t.foreground)));
+  }
+
   renderFilterMenu() {
     const t = theme();
-    const on = shared("rq.showMerged") !== false;
     return v_flex().w_full().p(5).bg(t.popover).text_size(12.8)
       .child(div().px(8).pt(4).pb(6).text_size(11).text_color(t.dim).child("Show"))
-      .child(
-        h_flex().id("filter-merged").h(31).px(8).gap(9).rounded(7).items_center().text_color(t.foreground).cursor_pointer()
-          .hover((el) => el.bg(t.hover))
-          .on_click(() => setShared("rq.showMerged", !on))
-          .child(div().flex_1().child("Merged"))
-          .when(on, (el) => el.child(svg("mods/workspace-chrome/check.svg").size(14).flex_none().text_color(t.foreground))),
-      );
+      .child(this.filterToggle("filter-merged", "Merged", "rq.showMerged"))
+      .child(this.filterToggle("filter-drafts", "Drafts", "rq.showDrafts"));
   }
 
   renderReviewForm(cx, row) {
@@ -523,12 +541,13 @@ export default class ReviewQueue extends View {
     const history = [...reviewList(r.key).map((e) => ({ ...e, _t: e.startedAt })), ...actionsOf(r.key).map((a) => ({ ...a, _t: a.at }))].sort((a, b) => b._t - a._t).slice(0, 6);
     const goToReview = (tab) => { run("tab.select", { id: tab }); close(); };
     const button = btn;
-    const fact = (name, value, color, withDot) =>
+    const fact = (name, value, color, withDot, icon) =>
       h_flex().items_center().gap(10).h(28)
         .child(div().w(104).flex_none().text_size(12).text_color(t.dim).child(name))
         .child(
           h_flex().flex_1().min_w(0).items_center().gap(7)
             .when(Boolean(withDot), (el) => el.child(div().size(7).flex_none().rounded(4).bg(color ?? t.dim)))
+            .when(Boolean(icon), (el) => el.child(svg(icon).size(13).flex_none().text_color(color ?? t.dim)))
             .child(div().min_w(0).truncate().text_size(12.5).text_color(color ?? t.foreground).child(value)),
         );
     const close = () => closeOverlay(props().overlay);
@@ -550,7 +569,10 @@ export default class ReviewQueue extends View {
     const linkRow = mkLinkRow("rq", "GitHub", r.url, r.url.replace(/^https?:\/\//, ""), "Open on GitHub");
     const reqInfo = requestedMap.get(r.key);
     const slackHref = r.slackUrl || (reqInfo && typeof reqInfo === "object" ? reqInfo.url : "") || "";
-    const slackRow = slackHref ? mkLinkRow("rq-slack", "Slack", slackHref, r.mine ? "Review request message" : `Request in #${r.channel || "slack"}`, "Open the Slack message") : null;
+    const askedAgo = r.mine ? (reqInfo && typeof reqInfo === "object" && reqInfo.at ? `${rel((Date.now() - reqInfo.at) / 1000)} ago` : "") : `${ageOf(r.openedAt)} ago`;
+    const askedWhere = r.mine ? cfg().requestChannel : r.channel;
+    const askedText = [askedAgo, askedWhere ? `${askedAgo ? "in " : ""}#${askedWhere}` : ""].filter(Boolean).join(" ") || "Slack message";
+    const slackRow = slackHref ? mkLinkRow("rq-slack", r.mine ? "Requested" : "Asked", slackHref, askedText, "Open the Slack message") : null;
     const dot = (c) => div().size(7).flex_none().rounded(4).bg(c);
     const statusOf = (h) => h.state === "setup" ? ["Setting up worktree…", t.working] : h.state === "failed" ? [`Couldn't start · ${h.failed}`, COLOR.bad] : h.state === "running" ? [h.kind === "fix" ? "Fixing…" : "Reviewing…", t.working] : h.state === "blocked" ? ["Needs you", t.blocked] : ["Finished", COLOR.good];
     const ghost = (id, label, icon, onClick, color) =>
@@ -614,13 +636,45 @@ export default class ReviewQueue extends View {
               )),
         );
     };
-    const factsCard = v_flex().rounded(10).border_1().border_color(t.input).bg(t.surface).px(12).py(6)
-      .child(fact(r.mine ? "Opened" : "Asked", `${ageOf(r.openedAt)} ago${!r.mine && r.channel ? ` in #${r.channel}` : ""}`))
+    const factsCard = v_flex().px(2)
+      .when(!r.mine && !slackRow, (el) => el.child(fact("Asked", `${ageOf(r.openedAt)} ago${r.channel ? ` in #${r.channel}` : ""}`)))
       .child(linkRow)
       .when(Boolean(slackRow), (el) => el.child(slackRow))
       .child(fact("Updated", r.updatedAt ? `${agoOf(r.updatedAt)} ago` : "–"))
-      .child(fact("Checks", ci, ciColor, true))
-      .child(fact("Review threads", th.total > 0 ? `${th.text} resolved` : "None", th.total > 0 ? th.color : t.dim, th.total > 0));
+      .child(fact("Review threads", th.total > 0 ? `${th.text} resolved` : "None", th.total > 0 ? th.color : t.dim, false, "mods/review-queue/message-square.svg"));
+    const chip = (id, text) =>
+      h_flex().id(id).h(22).px(9).gap(6).items_center().rounded(11).bg(t.selected).text_size(11.5).text_color(t.accent).cursor_pointer()
+        .hover((x) => x.opacity(0.8)).tooltip("Copy branch name").on_click(() => copyText(text, "Branch name copied"))
+        .child(div().max_w(190).truncate().child(text))
+        .child(svg("mods/review-queue/copy.svg").size(11).flex_none());
+    const opened = r.createdAt ? `${agoOf(r.createdAt)} ago` : `${ageOf(r.openedAt)} ago`;
+    const blocks = r.additions + r.deletions > 0 ? Math.max(r.additions > 0 ? 1 : 0, Math.min(5 - (r.deletions > 0 ? 1 : 0), Math.round((5 * r.additions) / (r.additions + r.deletions)))) : 0;
+    const diffStat = h_flex().items_center().gap(7).text_size(12)
+      .child(div().text_color(COLOR.good).font_semibold().child(`+${r.additions}`))
+      .child(div().text_color(COLOR.bad).font_semibold().child(`\u2212${r.deletions}`))
+      .child(h_flex().gap(2).children([0, 1, 2, 3, 4].map((i) => div().size(8).rounded(2).bg(i < blocks ? COLOR.good : COLOR.bad).opacity(i < blocks || i < 5 ? 1 : 0.3))));
+    const tab = (id, label, opts = {}) => {
+      const active = opts.active === true;
+      return v_flex().id(id).flex_none().cursor_pointer().when(!active, (el) => el.hover((x) => x.opacity(0.8)).on_click(() => openUrl(opts.href))).tooltip(active ? label : `Open ${label.toLowerCase()} on GitHub`)
+        .child(
+          h_flex().h(32).px(2).gap(7).items_center().text_size(12.5).text_color(active ? t.foreground : t.muted).when(active, (el) => el.font_semibold())
+            .child(label)
+            .when(opts.count > 0, (el) => el.child(div().h(17).px(7).flex().items_center().rounded(9).bg(t.selected).text_size(11).text_color(t.muted).child(String(opts.count))))
+            .when(Boolean(opts.dot), (el) => el.child(h_flex().items_center().gap(5).text_size(11.5).text_color(opts.dot).child(dot(opts.dot)).child(opts.dotText))),
+        )
+        .child(div().h(2).rounded(1).bg(active ? t.accent : "#00000000"));
+    };
+    const tabs = r.resolved
+      ? v_flex()
+          .child(
+            h_flex().gap(18).items_end()
+              .child(tab("rq-tab-overview", "Overview", { active: true }))
+              .child(tab("rq-tab-commits", "Commits", { href: `${r.url}/commits`, count: r.commitCount }))
+              .child(tab("rq-tab-checks", "Checks", { href: `${r.url}/checks`, dot: ciColor, dotText: ci }))
+              .child(tab("rq-tab-files", "Files changed", { href: `${r.url}/files`, count: r.changedFiles })),
+          )
+          .child(div().h(1).bg(t.input))
+      : null;
     return v_flex().id("rq-detail").track_focus(this.handle)
       .on_key_down((e, cx) => {
         if (e.key === "escape") close();
@@ -629,22 +683,39 @@ export default class ReviewQueue extends View {
       })
       .size_full().min_h(0).p(20).gap(14).rounded(8).bg(t.popover).text_size(13)
       .child(
-        v_flex().gap(8)
+        v_flex().gap(10)
           .child(
             h_flex().items_center().gap(8)
-              .child(div().text_size(13).font_semibold().text_color(t.accent).child(r.label))
-              .child(h_flex().h(18).px(8).items_center().rounded(9).border_1().border_color(b.color).text_size(11).text_color(b.color).child(b.label))
+              .child(div().text_size(12).text_color(t.dim).child(`${r.owner}/${r.repo}`))
               .child(div().flex_1())
               .child(div().text_size(11).text_color(t.dim).child("Esc")),
           )
-          .child(div().text_size(16).font_semibold().text_color(t.foreground).child(r.resolved ? r.title : "PR details unavailable"))
           .child(
-            h_flex().items_center().gap(8)
-              .child(avatarOf(r.author, 22))
-              .child(div().text_size(12.5).text_color(t.foreground).child(r.author))
-              .child(div().text_size(12).text_color(t.dim).child(`· ${r.owner}/${r.repo}`)),
+            h_flex().flex_wrap().items_baseline().gap_x(6).gap_y(2).text_size(19)
+              .child(div().text_color(t.accent).child(`#${r.number}`))
+              .children((r.resolved ? r.title : "PR details unavailable").split(/\s+/).filter(Boolean).map((w) => div().font_semibold().text_color(t.foreground).child(w))),
+          )
+          .child(
+            h_flex().items_center().gap(10).flex_wrap()
+              .child(statusBadge(r.status, "md"))
+              .when(Boolean(EXTRA[r.status]), (el) => el.child(extraChip(r.status, "md")))
+              .child(
+                h_flex().items_center().gap(7)
+                  .child(avatarOf(r.author, 22, r.avatar))
+                  .child(div().text_size(12.5).font_semibold().text_color(t.foreground).child(r.author))
+                  .child(div().text_size(12.5).text_color(t.muted).child(`opened ${opened}`)),
+              )
+              .when(Boolean(r.baseRef && r.headRef), (el) =>
+                el.child(
+                  h_flex().items_center().gap(7)
+                    .child(chip("rq-base", r.baseRef))
+                    .child(div().text_size(12).text_color(t.dim).child("\u2190"))
+                    .child(chip("rq-head", r.headRef)),
+                ))
+              .when(r.resolved && r.additions + r.deletions > 0, (el) => el.child(diffStat)),
           ),
       )
+      .when(Boolean(tabs), (el) => el.child(tabs))
       .child(factsCard)
       .when(history.length > 0, (el) =>
         el.child(
@@ -676,10 +747,10 @@ export default class ReviewQueue extends View {
     const d = p.dialog;
     const button = btn;
     const confirm = () => this.approve();
+    const emptyMsg = this.ta.value().trim() === "";
     return v_flex().id("rq-confirm").track_focus(this.handle)
       .on_key_down((e, cx) => {
-        if (e.key === "enter") confirm();
-        else if (e.key === "escape") closeOverlay(props().overlay);
+        if (e.key === "escape") closeOverlay(props().overlay);
         else return;
         cx.stop_propagation();
       })
@@ -688,22 +759,23 @@ export default class ReviewQueue extends View {
       .child(div().text_color(t.accent).child(`${d.repo}${d.label.startsWith("#") ? d.label : ` ${d.label}`}`))
       .child(div().text_color(t.foreground).child(d.title))
       .child(div().text_color(t.muted).text_size(12).child(`by ${d.author}`))
-      .child(div().text_color(t.muted).text_size(12).child(`This approves the PR on GitHub and adds :${d.emoji}: to the Slack message.`))
+      .child(div().text_color(t.muted).text_size(12).child(`This approves the PR on GitHub, adds :${d.emoji}: to the Slack message and replies in its thread:`))
+      .child(div().rounded(8).border_1().border_color(t.input).bg(t.surface).p(8).child(Textarea.new(this.ta)))
       .child(div().flex_1().min_h(0))
       .child(
         h_flex().justify_end().gap(8).text_size(12).flex_none()
           .child(button("no", "Cancel", t.raised, t.foreground, () => closeOverlay(props().overlay), t.input))
-          .child(button("yes", this.sent ? "Approving…" : "Approve", t.solid, t.solid_foreground, confirm, undefined, this.sent === true)),
+          .child(button("yes", this.sent ? "Approving…" : "Approve", t.solid, t.solid_foreground, confirm, undefined, this.sent === true || emptyMsg)),
       );
   }
 
   approve() {
-    if (this.sent) return;
+    if (this.sent || this.ta.value().trim() === "") return;
     this.sent = true;
     const p = props();
     const d = p.dialog;
     approvingMap.set(d.key, true);
-    approveQueue.add({ id: d.key, key: d.key, repo: d.repo, label: d.label, at: Date.now() });
+    approveQueue.add({ id: d.key, key: d.key, repo: d.repo, label: d.label, text: this.ta.value().replace(/\s+/g, " ").trim(), at: Date.now() });
     closeOverlay(p.overlay);
   }
 }

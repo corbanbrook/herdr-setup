@@ -1,3 +1,4 @@
+import { avatarPath } from './avatars.ts'
 import { logError } from './log.ts'
 import { acknowledgeOnSlack, approvePr } from './actions.ts'
 import { config } from './config.ts'
@@ -120,7 +121,7 @@ export interface ApproveResult {
   error?: string
 }
 
-export async function approveRow(row: Row, say: (text: string, ok?: boolean) => void = () => {}): Promise<ApproveResult> {
+export async function approveRow(row: Row, say: (text: string, ok?: boolean) => void = () => {}, message?: string): Promise<ApproveResult> {
   const { req, info } = row
   const label = `${req.owner}/${req.repo}#${req.number}`
   say(`Approving ${label} on GitHub…`)
@@ -135,7 +136,7 @@ export async function approveRow(row: Row, say: (text: string, ok?: boolean) => 
   say(`Approved ${label} on GitHub. Updating the Slack thread…`)
   let result: ApproveResult = { github: true, slack: true }
   try {
-    await acknowledgeOnSlack(req.channel, req.threadTs ?? req.slackTs, `https://github.com/${req.owner}/${req.repo}/pull/${req.number}`, config.approveReplyText.replaceAll('{number}', String(req.number)))
+    await acknowledgeOnSlack(req.channel, req.threadTs ?? req.slackTs, `https://github.com/${req.owner}/${req.repo}/pull/${req.number}`, message || config.approveReplyText.replaceAll('{number}', String(req.number)))
     say(`Approved ${label} on GitHub and updated the Slack thread`)
   } catch (e) {
     const error = e instanceof Error ? e.message : String(e)
@@ -159,8 +160,17 @@ export interface RowDto {
   checks: string
   unresolved: number
   threads: number
+  changedFiles: number
+  additions: number
+  deletions: number
+  baseRef: string
+  headRef: string
+  createdAt: string
+  commitCount: number
   title: string
   author: string
+  authorLogin: string
+  avatar: string
   url: string
   openedAt: number
   updatedAt: string
@@ -189,6 +199,8 @@ function slackUrlOf(r: Row): string {
 
 export function toDto(r: Row): RowDto {
   return {
+    avatar: avatarPath(r.info?.authorLogin ?? ''),
+    authorLogin: r.info?.authorLogin ?? '',
     key: keyOf(r.req),
     label: `${r.req.owner}/${r.req.repo}` === primary ? `#${r.req.number}` : `${r.req.repo}#${r.req.number}`,
     owner: r.req.owner,
@@ -198,6 +210,13 @@ export function toDto(r: Row): RowDto {
     checks: r.info?.checks ?? 'none',
     unresolved: r.info?.unresolved ?? 0,
     threads: r.info?.threads ?? 0,
+    changedFiles: r.info?.changedFiles ?? 0,
+    additions: r.info?.additions ?? 0,
+    deletions: r.info?.deletions ?? 0,
+    baseRef: r.info?.baseRef ?? '',
+    headRef: r.info?.headRef ?? '',
+    createdAt: r.info?.createdAt ?? '',
+    commitCount: r.info?.commitCount ?? 0,
     title: r.info?.title ?? '',
     author: r.info?.author ?? r.req.requester,
     url: prUrl(r),

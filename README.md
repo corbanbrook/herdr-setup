@@ -27,11 +27,13 @@ A sidebar list of the pull requests people have asked you to review, plus your o
 
 - **Team tab:** PRs people asked you to review in your Slack channels, with author, age, check status and how many review threads are resolved.
 - **Me tab:** your own open and recently merged PRs.
+- **Statuses** follow GitHub's colors (open green, draft grey, merged purple, closed red). Approved and failing checks show as extra markers on an open PR. Author photos are fetched from GitHub and cached under the data directory.
+- **Filter:** the filter button toggles merged and draft PRs. The sidebar shows merged PRs from the last 24 hours; the expanded view uses `mergedWithinDays`.
 - **Details dialog:** click any PR for its facts, a link to GitHub, and a **History** of every AI review, fix, approval and review request you've run on it.
 - **Review:** starts an AI reviewer on the PR. It reviews the code, then posts one GitHub review with inline, resolvable comments (no nitpicks). When that review appears, the mod replies in the Slack thread of the original request with "Added review comments: <link>".
 - **Fix** (your own PRs with unresolved threads): starts an agent that works through each unresolved review thread. It first decides whether the comment is valid, since it may be a nitpick, out of scope, or already discussed. If valid it fixes it, commits, and pushes to the PR branch. It then replies on the thread with the commit and a short description, or with the reason it didn't fix it, and resolves the thread.
-- **Request review** (your own PRs): posts a message in your Slack channel asking for a review, like ``Please review: `<pr title>` <pr link>``. A confirm dialog shows the exact message first, and the post runs in the background.
-- **Approve:** approves the PR on GitHub and adds a reaction to the Slack request.
+- **Request review** (your own PRs): posts a message in your Slack channel asking for a review, like ``Please review: `<pr title>` <pr link>``. A dialog shows the message first and lets you edit it (one line, must keep the PR link); the post runs in the background.
+- **Approve:** approves the PR on GitHub, adds a reaction to the Slack request and replies in its thread. The reply text is pre-filled in the confirm dialog and can be edited.
 - **Expand:** opens the full list in its own window.
 
 ![Start review dialog](docs/screenshots/review-queue-start-review.png)
